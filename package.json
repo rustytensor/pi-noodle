@@ -1,6 +1,6 @@
 {
   "name": "pi-noodle",
-  "version": "1.15.16",
+  "version": "1.15.17",
   "engines": {
     "node": ">=22.19.0"
   },

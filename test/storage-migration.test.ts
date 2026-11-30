@@ -15,6 +15,32 @@ import { openEncryptedArchiveDatabase } from "../archive-sqlite.js";
 import { saveNoodleModelSelectionSetting, loadNoodleModelSelectionSetting } from "../noodle-config.js";
 import { readNoodleSessionRef, createNoodleSessionRef, NOODLE_SESSION_REF_CUSTOM_TYPE } from "../session-ref.js";
 
+test("copied vault metadata must pass the runtime parser before activation", async t => {
+	const root = fs.mkdtempSync(join(tmpdir(), "noodle-vault-validation-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const ready = { format: "pi-jarvis-archive-vault", version: 1, phase: "ready",
+		revision: "00000000-0000-4000-8000-000000000001", active: { id: "legacy", envelope: null }, startup: "manual", retired: [] };
+	for (const [name, text] of Object.entries({
+		invalidRevision: JSON.stringify({ ...ready, revision: "not-a-uuid" }),
+		duplicateStartup: JSON.stringify(ready).replace('"startup":"manual"', '"startup":"prompt","startup":"manual"'),
+	})) {
+		const agent = join(root, name), ext = join(agent, "extensions");
+		const oldDir = join(ext, "pi-jarvis-archive");
+		fs.mkdirSync(oldDir, { recursive: true, mode: 0o700 });
+		const source = join(oldDir, "archive.vault.json"), copy = join(ext, "pi-noodle-archive", "archive.vault.json");
+		fs.writeFileSync(source, text, { mode: 0o600 });
+		const plan = await previewStorageMigration(agent, "agent");
+		const unexpected = async (): Promise<never> => { throw new Error("Unexpected fixture keychain access"); };
+		await assert.rejects(applyStorageMigration(agent, "agent", plan.review, {
+			old: { get: unexpected }, next: { get: unexpected, set: unexpected },
+		}), /Invalid archive vault metadata\./);
+		assert.equal(fs.existsSync(layoutMarker(agent)), false);
+		assert.equal(fs.existsSync(join(ext, "pi-noodle-migration.pending.json")), true);
+		assert.equal(fs.readFileSync(source, "utf8"), text);
+		assert.equal(fs.readFileSync(copy, "utf8"), text);
+	}
+});
+
 // A real end-to-end input/output test of the shipped migration, not the rehearsal.
 test("reviewed offline migration opens identical facts with new runtime paths and refuses stale review", async t => {
 	const root = fs.mkdtempSync(join(tmpdir(), "noodle-migration-")); fs.chmodSync(root, 0o700);

@@ -6,7 +6,7 @@ import { dirname, join, resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { NativeArchiveKeychain } from "./archive-keychain.js";
 import { openEncryptedArchiveDatabase } from "./archive-sqlite.js";
-import { parseArchiveEnvelope } from "./archive-crypto.js";
+import { readCopiedVaultState } from "./archive-vault-files.js";
 import { LAYOUT_MARKER, MIGRATED_LAYOUT, layoutMarker, migratedLayout, type StorageScope } from "./storage-layout.js";
 
 const PENDING = "pi-noodle-migration.pending.json";
@@ -102,14 +102,15 @@ export async function applyStorageMigration(root: string, scope: StorageScope, r
 		// Only a remembered key can authenticate encrypted storage in this offline utility.
 		// No password argument, environment variable or ordinary terminal password input.
 		const vaultPath = join(plan.root, "extensions", "pi-noodle-archive", "archive.vault.json");
-		if (scope === "agent" && exists(vaultPath)) {
-			const info = fs.lstatSync(vaultPath); if (info.size > 65536) fail("Vault metadata exceeds bounds.");
-			const state = JSON.parse(fs.readFileSync(vaultPath, "utf8"));
-			// Stored identifier from pi-jarvis: never rename (existing users' data and keys).
-			if (state.format !== "pi-jarvis-archive-vault" || state.version !== 1 || state.phase !== "ready") fail("Only ready vaults can be relocated.");
-			if (state.active?.envelope) {
-				const envelope = parseArchiveEnvelope(state.active.envelope);
-				if (state.active.id !== envelope.vaultId || state.startup !== "remember" || !/^[a-f0-9]{64}$/.test(state.remember?.account ?? "")) fail("Encrypted relocation needs an existing remembered unlock. Originals retained; do not retry without inspecting partial copies.");
+		if (scope === "agent") {
+			const reviewed = plan.files.some(file => join(plan.root, file.to) === vaultPath);
+			if (exists(vaultPath) !== reviewed) fail("Copied vault metadata does not match the reviewed inventory.");
+			if (reviewed) safePath(plan.root, vaultPath);
+			const state = reviewed ? readCopiedVaultState(vaultPath) : undefined;
+			if (state && state.phase !== "ready") fail("Only ready vaults can be relocated.");
+			if (state?.active.envelope) {
+				const envelope = state.active.envelope;
+				if (state.startup !== "remember" || !state.remember) fail("Encrypted relocation needs an existing remembered unlock. Originals retained; do not retry without inspecting partial copies.");
 				const stores = credentials ?? { old: new NativeArchiveKeychain(), next: new NativeArchiveKeychain(undefined, () => "pi-noodle-archive") };
 				key = await stores.old.get(state.remember.account); if (!key) fail("The old remembered key is unavailable.");
 				const db = openEncryptedArchiveDatabase(join(dirname(vaultPath), "vaults", envelope.vaultId, "archive.sqlite"), key);

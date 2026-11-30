@@ -261,6 +261,16 @@ function readFile(path: string, limit: number): FileRead | undefined {
 		return { text: bytes.toString("utf8", 0, length), info: after };
 	} finally { closeSync(fd); }
 }
+function readVaultSnapshot(path: string): { state: VaultState | undefined; file: FileRead | undefined } {
+	const file = readFile(path, MAX_BYTES);
+	return { state: file ? parseVaultState(json(file.text)) : undefined, file };
+}
+
+/** Offline relocation reads the verified copy before the layout marker selects it. */
+export function readCopiedVaultState(path: string): VaultState {
+	return readVaultSnapshot(path).state ?? fail("UNSAFE_STORAGE");
+}
+
 interface Lock {
 	active: boolean;
 	fd: number;
@@ -383,8 +393,7 @@ export class ArchiveVaultFiles {
 	private snapshot(): { state: VaultState | undefined; file: FileRead | undefined } {
 		if (!this.directories(false)) return { state: undefined, file: undefined };
 		this.rootEntries();
-		const p = this.paths(), file = readFile(p.state, MAX_BYTES);
-		const state = file ? parseVaultState(json(file.text)) : undefined;
+		const p = this.paths(), { file, state } = readVaultSnapshot(p.state);
 		if (!file && stat(p.vaults)) fail("UNSAFE_STORAGE");
 		if (!this.directories(false)) fail("UNSAFE_STORAGE");
 		return { state, file };

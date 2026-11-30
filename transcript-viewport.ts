@@ -63,11 +63,14 @@ export class TranscriptViewport {
 		} else if (!this.following && width > 0 && previousWidth > 0 && width !== previousWidth
 			&& this.anchor?.index === this.startLine) {
 			if (!this.restoreSourceAnchor(anchors)) this.restoreAnchor(lines, previousTotal);
-		} else if (!this.following && this.anchor?.index === this.startLine && width > 0
-			&& anchorText(lines[this.startLine] ?? "") !== this.anchor.text) {
-			// A caller's bounded history can evict older rows during an append.
-			// Search near the old index, not a resize-proportional position.
-			if (!this.restoreSourceAnchor(anchors)) this.restoreAnchor(lines, lines.length);
+		} else if (!this.following && this.anchor?.index === this.startLine && width > 0) {
+			const saved = this.anchor.source, current = anchors?.[this.startLine];
+			const sameSource = saved && saved.key === current?.key && saved.offset === current.offset;
+			if (!sameSource && !this.restoreSourceAnchor(anchors) && this.anchor.text
+				&& !anchorText(lines[this.startLine] ?? "").startsWith(this.anchor.text)) {
+				// Prefer a visible in-place append over identical text elsewhere.
+				this.restoreAnchor(lines, lines.length);
+			}
 		}
 		this.updateRange();
 
@@ -79,7 +82,7 @@ export class TranscriptViewport {
 		if (visible.length > 0) {
 			const text = anchorText(visible[0]!);
 			const source = anchors?.[this.startLine];
-			this.anchor = text ? { index: this.startLine, text, source: source ? { key: source.key.slice(0, ANCHOR_CHAR_LIMIT), offset: source.offset } : undefined } : undefined;
+			this.anchor = text || source ? { index: this.startLine, text, source: source ? { key: source.key.slice(0, ANCHOR_CHAR_LIMIT), offset: source.offset } : undefined } : undefined;
 		}
 		return visible;
 	}
@@ -155,6 +158,7 @@ export class TranscriptViewport {
 
 	private restoreAnchor(lines: readonly string[], previousTotal: number): void {
 		const text = this.anchor!.text;
+		if (!text) return; // A blank row has no usable text fallback.
 		const target = Math.min(lines.length - 1,
 			Math.floor(this.startLine * lines.length / Math.max(1, previousTotal)));
 		const first = Math.max(0, target - ANCHOR_SEARCH_RADIUS);

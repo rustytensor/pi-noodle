@@ -53,6 +53,35 @@ test("bounded source rollover retains a paused top row when it remains available
 	assert.equal(viewport.getStatus().following, false);
 });
 
+test("same-width rollover tracks identity through duplicate and blank rows", () => {
+	for (const text of ["duplicate", ""]) {
+		for (const sharedKey of [false, true]) {
+			const viewport = new TranscriptViewport();
+			const lines = Array<string>(8).fill(text);
+			const ids = Array.from({ length: 9 }, (_, i) => ({ key: sharedKey ? "entry" : `entry-${i}`, offset: sharedKey ? i : 0 }));
+			viewport.render(lines, 2, 40, ids.slice(0, 8));
+			viewport.pageUp();
+			viewport.render(lines, 2, 40, ids.slice(0, 8));
+			assert.equal(viewport.getStatus().startLine, 4);
+			viewport.render(lines, 2, 40, ids.slice(1));
+			assert.equal(viewport.getStatus().startLine, 3);
+			assert.equal(viewport.getStatus().following, false);
+		}
+	}
+});
+
+test("streaming the paused top in place without IDs does not select its old duplicate", () => {
+	const viewport = new TranscriptViewport();
+	const lines = ["first", "same", "same", "tail"];
+	viewport.render(lines, 1, 40);
+	viewport.pageUp();
+	viewport.render(lines, 1, 40);
+	lines[2] += " continued";
+	assert.deepEqual(viewport.render(lines, 1, 40), ["same continued"]);
+	assert.equal(viewport.getStatus().startLine, 2);
+	assert.equal(viewport.getStatus().following, false);
+});
+
 test("paused visible streaming text updates without changing the top index", () => {
 	const viewport = new TranscriptViewport();
 	const lines = rows(4);

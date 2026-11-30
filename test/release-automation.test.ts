@@ -352,7 +352,7 @@ test("prepare rejects dirty tracked state and forbidden actual payloads", async 
 	});
 });
 
-type MockOptions = { existing?: boolean; draft?: boolean; asset?: Buffer; movedTag?: boolean; incomplete?: boolean };
+type MockOptions = { existing?: boolean; draft?: boolean; asset?: Buffer; movedTag?: boolean; incomplete?: boolean; patchNotFound?: boolean };
 async function mockGitHub(t: TestContext, r: ReturnType<typeof releaseFixture>, options: MockOptions = {}) {
 	let release: { id: number; tag_name: string; draft: boolean; upload_url: string } | undefined;
 	let asset = options.asset;
@@ -390,6 +390,7 @@ async function mockGitHub(t: TestContext, r: ReturnType<typeof releaseFixture>, 
 		}
 		if (url.pathname === `${root}/releases/1` && req.method === "PATCH") {
 			assert.equal(JSON.parse(body.toString()).draft, false);
+			if (options.patchNotFound) return send(404, {});
 			release!.draft = false;
 			return send(200, release);
 		}
@@ -408,6 +409,16 @@ async function mockGitHub(t: TestContext, r: ReturnType<typeof releaseFixture>, 
 		}),
 	};
 }
+
+test("final PATCH returning 404 fails publication", async (t) => {
+	const r = releaseFixture(t);
+	const bytes = readFileSync(join(r.bundleDir, "pi-noodle-1.5.0.tgz"));
+	const mock = await mockGitHub(t, r, { existing: true, draft: true, asset: bytes, patchNotFound: true });
+	const result = await mock.publish();
+	fails(result, /GitHub PATCH .*\/releases\/1: 404/);
+	assert.doesNotMatch(result.stdout, /validated asset/);
+	assert.deepEqual(mock.requests.filter((req) => !req.startsWith("GET")), ["PATCH /repos/example/pi-noodle/releases/1"]);
+});
 
 test("GitHub publication is draft-first, validated, idempotent, and never overwrites released bytes", async (t) => {
 	const r = releaseFixture(t);

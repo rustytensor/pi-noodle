@@ -17,7 +17,7 @@ try {
 	if (!repository || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repository) || !token) throw new Error("GITHUB_REPOSITORY and GH_TOKEN are required");
 	const api = (process.env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/$/, "");
 	const root = `${api}/repos/${repository}`;
-	async function request(url, { method = "GET", body, binary = false } = {}) {
+	async function request(url, { method = "GET", body, binary = false, allowNotFound = false } = {}) {
 		const response = await fetch(url, {
 			method,
 			headers: {
@@ -27,7 +27,7 @@ try {
 			body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body),
 			signal: AbortSignal.timeout(120000),
 		});
-		if (response.status === 404) return { status: 404 };
+		if (allowNotFound && response.status === 404) return { status: 404 };
 		if (!response.ok) {
 			const error = new Error(`GitHub ${method} ${url}: ${response.status} ${await response.text()}`);
 			error.status = response.status;
@@ -43,7 +43,7 @@ try {
 	}
 	await verifyRemoteTag();
 	const releaseUrl = `${root}/releases/tags/${encodeURIComponent(release.tag)}`;
-	let existing = (await request(releaseUrl)).data;
+	let existing = (await request(releaseUrl, { allowNotFound: true })).data;
 	if (!existing) {
 		try {
 			existing = (await request(`${root}/releases`, { method: "POST", body: {
@@ -52,7 +52,7 @@ try {
 			} })).data;
 		} catch (error) {
 			if (error.status !== 422) throw error;
-			existing = (await request(releaseUrl)).data; // Another run may have created it.
+			existing = (await request(releaseUrl, { allowNotFound: true })).data; // Another run may have created it.
 			if (!existing) throw error;
 		}
 	}

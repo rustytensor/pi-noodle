@@ -124,6 +124,6 @@ export function decodeCheckResult(text: string, id: string, outputLimit: number)
 	if (!v || v.version !== 1 || v.id !== id || !["result", "failed", "refused", "deadline"].includes(v.kind)
 		|| typeof v.output !== "string" || v.output.length > outputLimit || typeof v.omitted !== "boolean" || typeof v.detail !== "string" || v.detail.length > 500
 		|| (v.kind === "result" && !Number.isSafeInteger(v.code))
-		|| (v.fingerprint !== undefined && !/^[a-f0-9]{64}$/.test(v.fingerprint))) throw new Error("Invalid watcher check result; registration refused.");
+		|| (v.fingerprint !== undefined && (typeof v.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(v.fingerprint)))) throw new Error("Invalid watcher check result; registration refused.");
 	return { ...v, output: v.output.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "") };
 }

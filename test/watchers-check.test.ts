@@ -131,6 +131,15 @@ test("supervisor runtime limit uses fake time and kills the worker process group
 test("supervisor cancellation kills the group and clears its timer", () => {
 	const h = simulatedSupervisor(); h.handlers.get("SIGTERM")!(); assert.deepEqual(h.kills, [[-12345, "SIGKILL"]]); assert.equal(h.clock.timers.size, 0); assert.equal(JSON.parse(h.outputs[0]!).detail, "Check cancelled.");
 });
+test("supervised fingerprints must be strings rather than coercible arrays", () => {
+	const hash = "a".repeat(64);
+	const decode = (fingerprint: unknown) => decodeCheckResult(JSON.stringify({
+		version: 1, id: "id", kind: "result", code: 0, output: "", detail: "", omitted: false, fingerprint,
+	}), "id", 500);
+	assert.equal(decode(hash).fingerprint, hash);
+	assert.throws(() => decode([hash]), /Invalid watcher check result/);
+});
+
 test("invalid or oversized supervised results are refused rather than treated as success", () => {
 	assert.throws(() => decodeCheckResult("not JSON", "id", 500), /valid supervised result/);
 	assert.throws(() => decodeCheckResult("a".repeat(32769), "id", 500), /oversized/);

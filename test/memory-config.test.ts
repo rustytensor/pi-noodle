@@ -664,6 +664,24 @@ test("unsafe lock targets beneath a caller-selected root link are rejected witho
 	assert.ok(fs.statSync(lock).isDirectory());
 });
 
+test("disclosure merges the current settings after atomic replacement during preflight", (t) => {
+	const f = fixture(t);
+	f.put("global", { initial: true });
+	const path = f.path("global");
+	const originalOpen = fs.openSync;
+	let replaced = false;
+	withFsFault("openSync", ((...args: Parameters<typeof fs.openSync>) => {
+		if (!replaced && args[0] === path) {
+			replaced = true;
+			fs.writeFileSync(path + ".next", JSON.stringify({ memory: { enabled: false }, keep: 42 }));
+			fs.renameSync(path + ".next", path);
+		}
+		return (originalOpen as Function)(...args);
+	}) as typeof fs.openSync, () => markMemoryDisclosure(f.agentDir));
+	assert.equal(replaced, true);
+	assert.deepEqual(f.read("global"), { memory: { enabled: false }, keep: 42, memoryDisclosedVersion: 1 });
+});
+
 test("separate processes serialize partial memory/disclosure changes and preserve unrelated settings", async (t) => {
 	const f = fixture(t);
 	f.put("global", { modelSelection: { mode: "follow-main" }, unknown: { keep: true } });

@@ -163,12 +163,15 @@ function directories(path: string, create: boolean): boolean {
 	return true;
 }
 
+class MemorySettingsReadRace extends Error {}
+
 function regularFile(path: string): ReturnType<typeof lstatSync> | undefined {
 	let stat;
 	try { stat = lstatSync(path); } catch (error) {
 		if (missing(error)) return undefined;
 		throw error;
 	}
+	if (stat.isFile() && stat.nlink === 0) throw new MemorySettingsReadRace();
 	if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error("Unsafe memory settings file.");
 	return stat;
 }
@@ -183,9 +186,10 @@ function readConfig(path: string): Config | undefined {
 	let text: string;
 	try {
 		const opened = fstatSync(fd);
-		if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) {
-			throw new Error("Memory settings changed while opening.");
+		if (opened.isFile() && (opened.nlink === 0 || (opened.nlink === 1 && (opened.dev !== stat.dev || opened.ino !== stat.ino)))) {
+			throw new MemorySettingsReadRace();
 		}
+		if (!opened.isFile() || opened.nlink !== 1) throw new Error("Unsafe memory settings file.");
 		if (opened.size > CONFIG_LIMIT_BYTES) throw new Error("Memory settings exceed the size limit.");
 		// A bounded buffer also handles growth after fstat: readFileSync could allocate
 		// without limit in that race. The extra byte detects growth without reading it all.
@@ -212,8 +216,13 @@ function changeConfig(cwd: string, agentDir: string, scope: Scope, change: (conf
 	try {
 		const path = settingsPath(cwd, agentDir, scope);
 		// Avoid creating directories/lock files for absent clears or already-applied changes.
-		const existing = readConfig(path);
-		if (!change({ ...existing })) return;
+		try {
+			const existing = readConfig(path);
+			if (!change({ ...existing })) return;
+		} catch (error) {
+			// Only an unlocked observation raced. Re-read under lock; never retry a write.
+			if (!(error instanceof MemorySettingsReadRace)) throw error;
+		}
 		directories(dirname(path), true);
 		withLock(path, () => {
 			const config = readConfig(path) ?? {};
@@ -235,7 +244,10 @@ function withLock(path: string, run: () => void): void {
 			break;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
-			regularFile(lock); // Reject symlink/nonregular locks instead of waiting on them.
+			try { regularFile(lock); } catch (lookupError) {
+				// Concurrent release: only a new exclusive open may acquire the lock.
+				if (!(lookupError instanceof MemorySettingsReadRace)) throw lookupError;
+			}
 			const remaining = deadline - performance.now();
 			if (remaining <= 0) throw new Error("Memory settings lock timed out.");
 			Atomics.wait(sleep, 0, 0, Math.min(LOCK_POLL_MS, remaining));

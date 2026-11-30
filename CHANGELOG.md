@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.8] - 2026-11-30
+
+### Fixed
+- Handle atomic settings replacement during a memory writer’s unlocked preflight. Revalidate under the cooperative lock without retrying writes or relaxing policy reads.
+
 ## [1.15.7] - 2026-11-04
 
 ### Show the memory editor on the GitHub page

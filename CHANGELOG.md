@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.30] - 2026-11-30
+
+### Fixed
+- Refuse offline layout migration while a known old- or new-name settings lock exists. Check again before activation and never remove the lock.
+
 ## [1.15.29] - 2026-11-30
 
 ### Fixed

@@ -41,6 +41,34 @@ test("copied vault metadata must pass the runtime parser before activation", asy
 	}
 });
 
+test("offline migration refuses exact legacy and new config lock siblings", async t => {
+	for (const scope of ["agent", "project"] as const) {
+		const root = fs.mkdtempSync(join(tmpdir(), "noodle-lock-test-"));
+		t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+		const dir = join(root, scope === "agent" ? "extensions" : ".pi");
+		fs.mkdirSync(dir, { mode: 0o700 });
+		const prefix = scope === "agent" ? "pi-" : "";
+		const source = `${prefix}jarvis.json`;
+		fs.writeFileSync(join(dir, source), "{}", { mode: 0o600 });
+		const unrelated = `${prefix}noodle-unrelated.json.lock`;
+		fs.writeFileSync(join(dir, unrelated), "fixture", { mode: 0o600 });
+		const plan = await previewStorageMigration(root, scope);
+		for (const name of ["jarvis", "noodle"]) {
+			for (const ending of [".json.memory.lock", "-archive.json.archive.lock", "-watchers.json.lock"]) {
+				const lock = prefix + name + ending;
+				fs.writeFileSync(join(dir, lock), "fixture lock", { mode: 0o600 });
+				await assert.rejects(previewStorageMigration(root, scope), /Outstanding config lock/);
+				await assert.rejects(applyStorageMigration(root, scope, plan.review), /Outstanding config lock/);
+				assert.deepEqual(fs.readdirSync(dir).sort(), [source, unrelated, lock].sort());
+				assert.equal(fs.readFileSync(join(dir, lock), "utf8"), "fixture lock");
+				fs.unlinkSync(join(dir, lock));
+			}
+		}
+		await applyStorageMigration(root, scope, plan.review);
+		assert.equal(migratedLayout(root, scope), true);
+	}
+});
+
 // A real end-to-end input/output test of the shipped migration, not the rehearsal.
 test("reviewed offline migration opens identical facts with new runtime paths and refuses stale review", async t => {
 	const root = fs.mkdtempSync(join(tmpdir(), "noodle-migration-")); fs.chmodSync(root, 0o700);

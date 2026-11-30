@@ -38,6 +38,16 @@ function safePath(root: string, path: string): void {
 		if (info.isSymbolicLink()) fail("Migration refuses symbolic links.");
 	}
 }
+function checkConfigLocks(root: string, scope: StorageScope): void {
+	for (const from of scope === "agent" ? AGENT_NAMES : PROJECT_NAMES) {
+		if (!from.endsWith(".json")) continue;
+		const suffix = from.endsWith("-watchers.json") ? ".lock" : from.endsWith("-archive.json") ? ".archive.lock" : ".memory.lock";
+		safePath(root, dirname(join(root, from)));
+		for (const config of [from, from.replace("jarvis", "noodle")]) {
+			if (exists(join(root, config + suffix))) fail(`Outstanding config lock: ${config}${suffix}`);
+		}
+	}
+}
 async function hashFile(path: string): Promise<string> {
 	const hash = createHash("sha256");
 	const stream = fs.createReadStream(path, { fd: fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW), autoClose: true });
@@ -54,6 +64,7 @@ export async function previewStorageMigration(rootInput: string, scope: StorageS
 	const root = fs.realpathSync(rootInput); safePath(root, root);
 	if (exists(pendingPath(root, scope))) fail("An unfinished migration needs manual inspection; no automatic replay.");
 	if (migratedLayout(root, scope)) fail("This root already uses the new layout.");
+	checkConfigLocks(root, scope);
 	const files: FileCopy[] = [], directories: string[] = [], targets: string[] = [];
 	let visited = 0, bytes = 0;
 	async function visit(from: string, to: string, depth: number): Promise<void> {
@@ -125,6 +136,7 @@ export async function applyStorageMigration(root: string, scope: StorageScope, r
 		// Recheck every original before activation. Retained originals are the rollback copies.
 		for (const file of plan.files) { safePath(plan.root, join(plan.root, file.from)); if (await hashFile(join(plan.root, file.from)) !== file.sha256) fail("Source changed before activation."); }
 		for (const dir of plan.directories.slice().reverse()) syncFile(join(plan.root, dir));
+		checkConfigLocks(plan.root, scope);
 		writeExclusive(marker, MIGRATED_LAYOUT);
 		fs.unlinkSync(pending); syncFile(dirname(marker));
 		return plan;

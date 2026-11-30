@@ -34,6 +34,10 @@ pi-noodle-migrate apply /absolute/agent-directory agent --confirm-stopped --conf
 The review hash covers the exact file set, identities, metadata and content.
 Changed sources or existing new-name destinations refuse rather than merge or
 overwrite. Preview hashes files, so it also requires stopped instances.
+Preview (including apply’s fresh preview) and apply’s check just before marker
+publication refuse an existing memory, archive or watchers config lock at its
+exact sibling path, under either the old or new name in the selected scope.
+The utility does not remove those locks. Their absence does not prove Pi is stopped.
 
 Project config files are a **separate explicit operation**. Repeat the same commands
 with an absolute project root and `project` instead of `agent`. No project scan or

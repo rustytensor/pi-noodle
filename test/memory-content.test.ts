@@ -43,6 +43,17 @@ test("safe prose, indentation, multilingual text and code are not destructively 
 	]) assertSafe(value);
 });
 
+test("password assignments distinguish quoted literals from unquoted code references", () => {
+	for (const [quote, expression] of [['"', 'fixtureLookup()'], ["'", 'process.env.FIXTURE_PASSWORD'], ['`', 'os.getenv("FIXTURE_PASSWORD")']]) {
+		const input = `password = ${quote}${expression}${quote}`;
+		assert.equal(assertRedacted(input, [expression]), `password = ${quote}[REDACTED]${quote}`);
+		assertSafe(`password = ${expression}`);
+	}
+	for (const placeholder of ['<password>', '[REDACTED]', '${FIXTURE_PASSWORD}']) {
+		assertSafe(`password = "${placeholder}"`);
+	}
+});
+
 test("redacts common assignment names without discarding unrelated facts", () => {
 	for (const name of [
 		"password", "passwd", "pwd", "passphrase", "DATABASE_PASSWORD", "apiKey", "api_key", "api-key",

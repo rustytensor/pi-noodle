@@ -65,11 +65,13 @@ function stripTerminalControls(input: string): string {
 // Intentionally recognizable placeholders/references, not arbitrary "safe" words.
 function isExampleOrReference(value: string): boolean {
 	let bare = value.trim();
-	if (/^["'`]/.test(bare) && bare.at(-1) === bare[0]) bare = bare.slice(1, -1);
+	const quoted = /^["'`]/.test(bare) && bare.at(-1) === bare[0];
+	if (quoted) bare = bare.slice(1, -1);
 	bare = bare.replace(/^(?:Bearer|Basic|Token)\s+/i, "");
-	return /^(?:\[REDACTED\]|<[^<>\r\n]+>|\*{3,}|\.{3}|YOUR[_-][A-Z0-9_-]+|EXAMPLE[_-][A-Z0-9_-]+|REDACTED)$/i.test(bare)
-		|| /^(?:\$[A-Z_][A-Z0-9_]*|\$\{[A-Z_][A-Z0-9_]*\})$/.test(bare)
-		|| /^(?:process\.env\.[A-Z_][A-Z0-9_]*|os\.environ\[["'][A-Z_][A-Z0-9_]*["']\]|(?:os\.getenv|getenv)\(["'][A-Z_][A-Z0-9_]*["']\))$/.test(bare)
+	if (/^(?:\[REDACTED\]|<[^<>\r\n]+>|\*{3,}|\.{3}|YOUR[_-][A-Z0-9_-]+|EXAMPLE[_-][A-Z0-9_-]+|REDACTED)$/i.test(bare)
+		|| /^(?:\$[A-Z_][A-Z0-9_]*|\$\{[A-Z_][A-Z0-9_]*\})$/.test(bare)) return true;
+	if (quoted) return false;
+	return /^(?:process\.env\.[A-Z_][A-Z0-9_]*|os\.environ\[["'][A-Z_][A-Z0-9_]*["']\]|(?:os\.getenv|getenv)\(["'][A-Z_][A-Z0-9_]*["']\))$/.test(bare)
 		|| /^[a-z_$][\w.$]*\([\w.$]*\)$/i.test(bare);
 }
 

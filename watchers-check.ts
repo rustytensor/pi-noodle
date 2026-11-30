@@ -38,10 +38,15 @@ export const WATCHER_SUPERVISOR_SOURCE = String.raw`(function main() {
           done(result(signal || code === null ? 'failed' : 'result', signal ? 'Check terminated by signal.' : '', { code: code === null ? undefined : code }));
         });
       } else if (condition.kind === 'file_lines') {
-        let target;
-        try { target = noLinks(condition.path); }
-        catch (error) { if (error.code === 'ENOENT') { done(result('result', 'File does not exist yet.', { code: 1 })); return; } throw error; }
-        const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        let target, fd;
+        try {
+          target = noLinks(condition.path);
+          fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+          done(result('result', 'File does not exist yet.', { code: 1 }));
+          return;
+        }
         if (!fs.fstatSync(fd).isFile()) { fs.closeSync(fd); throw new Error('Not a regular file'); }
         let lines = 0;
         const stream = fs.createReadStream(target, { fd, autoClose: true });

@@ -37,6 +37,30 @@ test("supervisor reports signal termination as check failure", async () => {
 test("file_lines missing target is not yet", async () => {
 	const f = fixture(); try { const result = await execute(record(f.cwd, { kind: "file_lines", path: join(f.cwd, "not-created"), minLines: 2 })); assert.equal(result.kind, "result"); assert.equal(result.code, 1); assert.equal(result.detail, "File does not exist yet."); } finally { f.close(); }
 });
+for (const code of ["ENOENT", "EACCES"]) {
+	test(`file_lines classifies ${code} at open after successful preflight`, () => {
+		const cwd = "/synthetic", target = join(cwd, "lines"), id = "open-fixture";
+		const spec = { worker: true, id, cwd, condition: { kind: "file_lines", path: target, minLines: 1 } };
+		const calls: string[] = [], outputs: string[] = [], req = createRequire(import.meta.url);
+		const fs = {
+			constants: req("node:fs").constants,
+			lstatSync(path: string) { calls.push(`stat ${path}`); return { isSymbolicLink: () => false }; },
+			openSync(path: string) { calls.push(`open ${path}`); throw Object.assign(new Error(code), { code }); },
+		};
+		runInNewContext(WATCHER_SUPERVISOR_SOURCE, {
+			require: (name: string) => name === "node:fs" ? fs : req(name),
+			process: { argv: ["node", JSON.stringify(spec)], env: {}, chdir() {}, stdin: { on() {}, resume() {} }, stdout: { write: (text: string) => outputs.push(text) } },
+		});
+		assert.deepEqual(calls.slice(-2), [`stat ${target}`, `open ${target}`]);
+		assert.equal(outputs.length, 1);
+		const result = decodeCheckResult(outputs[0]!, id, 500);
+		if (code === "ENOENT") {
+			assert.equal(result.kind, "result");
+			assert.equal(result.code, 1);
+			assert.equal(result.detail, "File does not exist yet.");
+		} else assert.equal(result.kind, "failed");
+	});
+}
 test("file_lines becomes met when the known newline count reaches the target", async () => {
 	const f = fixture(); try { const file = join(f.cwd, "lines"); writeFileSync(file, "one\ntwo\npartial"); const result = await execute(record(f.cwd, { kind: "file_lines", path: file, minLines: 2 })); assert.equal(result.code, 0); assert.equal(result.output, ""); } finally { f.close(); }
 });

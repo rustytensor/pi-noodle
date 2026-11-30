@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.34] - 2026-11-30
+
+### Fixed
+- Treat a watched file disappearing between preflight and open like any other missing file for file_lines. Other errors still fail the check.
+
 ## [1.15.33] - 2026-11-30
 
 ### Fixed

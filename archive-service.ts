@@ -123,6 +123,9 @@ export class SharedArchiveService {
 	private notifyAgain = false;
 	private announced = false;
 	private readonly savedHeaders = new Set<string>();
+	// Unlike acknowledged headers, unresolved attempts must survive vault changes.
+	private readonly unresolvedHeaders = new Set<string>();
+	private static readonly maxUnresolvedHeaders = 256;
 	constructor(readonly agentDir: string, options: ArchiveServiceOptions = {}) {
 		this.store = new ArchiveStore(agentDir, { layout: () => selectedStorageLayout(agentDir), guard: () => this.vault?.guardLegacy() });
 		const injectedPrompt = options.vault?.prompt;
@@ -166,7 +169,7 @@ export class SharedArchiveService {
 	}
 	cancelImports(): void { this.pendingPreview = undefined; this.importGeneration++; }
 	close(reason?: string): void {
-		this.cancelImports(); this.latestImportReport = undefined; this.savedHeaders.clear();
+		this.cancelImports(); this.latestImportReport = undefined; this.savedHeaders.clear(); this.unresolvedHeaders.clear();
 		try { this.vault.shutdown(reason); }
 		finally { try { this.store.close(); } finally { this.generation++; } }
 	}
@@ -208,12 +211,22 @@ export class SharedArchiveService {
 		// Final persisted payload only. No memory sanitizer, redaction, or size truncation.
 		const project = this.project(ctx.cwd), sessionId = ctx.sessionManager.getSessionId(), epoch = this.epoch;
 		const key = `${project}\0${sessionId}`;
-		if (!this.savedHeaders.has(key) && typeof ctx.sessionManager.getHeader === "function") {
+		if (!this.savedHeaders.has(key) && !this.unresolvedHeaders.has(key) && typeof ctx.sessionManager.getHeader === "function") {
 			const header = ctx.sessionManager.getHeader();
 			if (header) {
 				if (header.id !== sessionId) throw new Error("Archive session header changed during capture.");
-				this.executeStore(ctx, store => store.append({ project, sessionId, lane, entry: headerEntry(header) }));
-				this.savedHeaders.add(key);
+				const input = { project, sessionId, lane, entry: headerEntry(header) };
+				if (this.unresolvedHeaders.size >= SharedArchiveService.maxUnresolvedHeaders) {
+					this.warn(ctx, "header-attempt-limit", "Archive is omitting new session headers after too many uncertain writes. Finalized entry capture continues.");
+				} else {
+					this.executeStore(ctx, store => {
+						this.unresolvedHeaders.add(key);
+						return store.append(input);
+					});
+					// Only a normal return through the vault acknowledges this attempt.
+					this.savedHeaders.add(key);
+					this.unresolvedHeaders.delete(key);
+				}
 			}
 		}
 		const current = this.policy(ctx);

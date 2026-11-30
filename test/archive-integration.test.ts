@@ -206,6 +206,27 @@ test("sensitive acknowledgements are mandatory and capture, human reads and mode
 	});
 });
 
+test("an uncertain session header is not replayed and later finalized entries still append", async t => {
+	await fixture(async f => {
+		const ctx = f.context(), other = f.context(f.projectA, "other-fixture");
+		await enable(f, ctx);
+		const original = f.service.store.append.bind(f.service.store);
+		const calls: string[] = [];
+		t.mock.method(f.service.store, "append", (input: ArchiveInput) => {
+			const label = input.entry.type === "archive_session_header" ? "header" : input.entry.id;
+			calls.push(`${input.sessionId}:${label}`);
+			const result = original(input);
+			if (calls.length === 1) throw new Error("synthetic acknowledgement loss");
+			return result;
+		});
+		assert.throws(() => f.service.capture(entry("first", user("first fixture")), "main", ctx));
+		f.service.capture(entry("other", user("other fixture")), "jarvis", other);
+		f.service.capture(entry("second", user("second fixture")), "jarvis", ctx);
+		f.service.capture(entry("third", user("third fixture")), "main", ctx);
+		assert.deepEqual(calls, ["main-a:header", "other-fixture:header", "other-fixture:other", "main-a:second", "main-a:third"]);
+	});
+});
+
 test("direct settings opt-in warns before first data access without database creation or repeated per-lane warnings", async t => {
 	await fixture(async f => {
 		saveArchivePolicy(f.projectA, f.agentDir, "global", { enabled: true });

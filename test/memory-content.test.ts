@@ -85,6 +85,20 @@ test("quoted inline cookie headers redact every parameter, not just the first co
 	}
 });
 
+test("password phrases redact the entire dotted literal but keep sentence punctuation", () => {
+	for (const suffix of ["", ". Next sentence.", "...", "?!", ", then continue", "; continue"]) {
+		assert.deepEqual(sanitizeMemoryText(`My password is stored.fixture.part${suffix}`), {
+			text: `My password is [REDACTED]${suffix}`, redacted: true, omitted: false,
+		});
+	}
+	for (const quote of ["'", '"']) {
+		assert.deepEqual(sanitizeMemoryText(`Our passphrase was ${quote}fixture part.one!${quote}.`), {
+			text: `Our passphrase was ${quote}[REDACTED]${quote}.`, redacted: true, omitted: false,
+		});
+	}
+	assertSafe("My password is stored in a manager. Our passphrase was strong.");
+});
+
 test("redacts password phrases, CLI flags and URL passwords", () => {
 	for (const input of [
 		"My password is fixture-password. Remember my editor preference.",

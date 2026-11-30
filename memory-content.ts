@@ -126,11 +126,15 @@ export function sanitizeMemoryText(input: string, maxBytes = DEFAULT_MAX_BYTES):
 	text = text.replace(assignments(), (_match, prefix: string, value: string) => prefix + replaceValue(value));
 	text = text.replace(new RegExp(String.raw`(--(?:password|passwd|passphrase|api-key|access-token|token|client-secret)(?:=|[ \t]+))(${SECRET_VALUE})`, "gi"),
 		(_match, prefix: string, value: string) => prefix + replaceValue(value));
-	text = text.replace(/(\b(?:my|our)\s+(?:password|passphrase)\s+(?:is|was)\s+)("[^"\n]*"|'[^'\n]*'|[^\s,;.]+)/gi,
-		(_match, prefix: string, value: string) => {
+	text = text.replace(/(\b(?:my|our)\s+(?:password|passphrase)\s+(?:is|was)\s+)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,
+		(match, prefix: string, token: string) => {
+			// Keep internal dots. A closing quote also keeps punctuation inside the literal.
+			let end = token.length;
+			while (end > 0 && ".!?".includes(token.charAt(end - 1))) end--;
+			const value = token.slice(0, end);
 			// Preserve ordinary password advice; these words are not literal disclosures.
-			if (/^(?:a|an|the|not|stored|kept|saved|managed|encrypted|hashed|strong|weak|long|short|secure|safe|private|correct|incorrect|required|optional|unknown|forgotten)$/i.test(value)) return prefix + value;
-			return prefix + replaceValue(value);
+			if (!value || /^(?:a|an|the|not|stored|kept|saved|managed|encrypted|hashed|strong|weak|long|short|secure|safe|private|correct|incorrect|required|optional|unknown|forgotten)$/i.test(value)) return match;
+			return prefix + replaceValue(value) + token.slice(end);
 		});
 	text = text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)([^\s/@:]+):([^\s/@]+)@/gi,
 		(match, prefix: string, user: string, password: string) => {

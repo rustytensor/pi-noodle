@@ -176,6 +176,11 @@ export async function importArchiveTranscript(path: string, options: TranscriptI
 		if (!stat.isFile() || stat.nlink !== 1n) throw candidate ? changedSource() : new ArchiveImportFailure("Import source must be a regular single-link file.");
 		if (candidate && (!sameFile(stat, candidate.identity) || candidate.identity.size > BigInt(Number.MAX_SAFE_INTEGER))) throw changedSource();
 		let pending: Buffer[] = [], size = 0, position = 0;
+		const checkLineSize = () => {
+			if (size <= LINE_BYTES) return;
+			line++; // This line was rejected before consume could count it.
+			throw new ArchiveImportFailure("Transcript line exceeds the explicit 64 MiB safety ceiling; nothing was truncated.");
+		};
 		const frozenSize = candidate ? Number(candidate.identity.size) : undefined;
 		const verify = async () => {
 			if (!candidate) return;
@@ -232,11 +237,10 @@ export async function importArchiveTranscript(path: string, options: TranscriptI
 			for (let index = 0; index < chunk.length; index++) {
 				if (chunk[index] !== 10) continue;
 				const fragment = chunk.subarray(start, index); size += fragment.length;
-				if (size > LINE_BYTES) throw new ArchiveImportFailure("Transcript line exceeds the explicit 64 MiB safety ceiling; nothing was truncated.");
+				checkLineSize();
 				pending.push(fragment); consume(Buffer.concat(pending, size)); pending = []; size = 0; start = index + 1;
 			}
-			if (start < chunk.length) { const fragment = chunk.subarray(start); size += fragment.length; pending.push(fragment); }
-			if (size > LINE_BYTES) throw new ArchiveImportFailure("Transcript line exceeds the explicit 64 MiB safety ceiling; nothing was truncated.");
+			if (start < chunk.length) { const fragment = chunk.subarray(start); size += fragment.length; checkLineSize(); pending.push(fragment); }
 		}
 		check();
 		if (size) consume(Buffer.concat(pending, size));

@@ -511,7 +511,7 @@ export class SharedArchiveService {
 			check: () => this.checkImport(ctx, owner), append: (input, acknowledge) => this.appendImport(ctx, input, acknowledge), project: cwd => this.project(cwd), headerEntry
 		});
 		if (result.cleanupFailed) throw new Error(`Archive source cleanup failed: ${result.saved} saved, ${result.duplicates} duplicates, ${result.deleted} deleted identities skipped. Source was not modified.`);
-		if (!result.complete) throw new Error(`Archive import stopped near line ${result.line + 1}: ${result.saved} saved, ${result.duplicates} duplicates, ${result.deleted} deleted identities skipped. Completed entries remain; source unchanged. Check source format, entry size, storage, cancellation and current permissions.`);
+		if (!result.complete) throw new Error(`Archive import stopped near line ${Math.max(1, result.line)}: ${result.saved} saved, ${result.duplicates} duplicates, ${result.deleted} deleted identities skipped. Completed entries remain; source unchanged. Check source format, entry size, storage, cancellation and current permissions.`);
 		return `Imported ${result.saved} entries; ${result.duplicates} duplicates and ${result.deleted} deleted identities skipped. Source project: ${encode(result.project)}; session: ${encode(result.sessionId)}. Source file unchanged.`;
 	}
 	private appendImport(ctx: ArchiveContext, input: ArchiveInput, acknowledge: (outcome: ImportAppendOutcome) => void): void {

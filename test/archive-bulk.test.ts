@@ -281,6 +281,8 @@ test("malformed/legacy/partial files report safe per-file failures and continue;
 		const result = await confirm(f, await preview(f)); assert.equal(result.saved, 6); assert.equal(result.succeeded, 2); assert.equal(result.failed, 3);
 		const records = await allResults(f, result.reportId);
 		assert.equal(records.find(item => item.path === partial)!.saved, 2);
+		assert.equal(records.find(item => item.path === partial)!.line, 3);
+		assert.equal(records.find(item => item.path === malformed)!.line, 1);
 		assert.ok(records.filter(item => item.status === "failed").every(item => item.reason && Number.isSafeInteger(item.line)));
 		assert.doesNotMatch(JSON.stringify(records), /PRIVATE_SOURCE_CANARY|SyntaxError|Unexpected token/);
 		assert.equal(search(f, "continuefixture").length, 3); assert.equal(search(f, "MUST_NOT_SKIP_BAD_LINE").length, 0);

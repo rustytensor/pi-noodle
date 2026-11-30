@@ -529,7 +529,7 @@ test("prune is scoped and confirmed; mixed saved/duplicate/deleted import partia
 		appendFileSync(mixed, '{"PRIVATE_IMPORT_CANARY": broken}\n');
 		await assert.rejects(f.service.command(`import --confirm-sensitive ${mixed}`, ctx), error => {
 			safePartial(1)(error);
-			assert.match((error as Error).message, /2 duplicates, 1 deleted identities skipped/);
+			assert.match((error as Error).message, /near line 5: 1 saved, 2 duplicates, 1 deleted identities skipped/);
 			return true;
 		});
 		assert.deepEqual(sessionRecords(f, "imported-session").map(record => record.entryId).sort(), ["fresh", "keep"]);
@@ -545,7 +545,11 @@ test("a line exceeding 64 MiB stops streaming safely after completed entries, ne
 		for (let i = 0; i < 65; i++) appendFileSync(path, block);
 		appendFileSync(path, '"}\n');
 		const size = statSync(path).size;
-		await assert.rejects(f.service.command(`import --confirm-sensitive ${path}`, ctx), safePartial(2));
+		await assert.rejects(f.service.command(`import --confirm-sensitive ${path}`, ctx), error => {
+			safePartial(2)(error);
+			assert.match((error as Error).message, /near line 3: 2 saved/);
+			return true;
+		});
 		assert.equal(sessionRecords(f, "imported-session").length, 1);
 		assert.equal(statSync(path).size, size, "oversized source was not truncated or modified");
 	});

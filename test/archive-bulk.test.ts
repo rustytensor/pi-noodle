@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { archiveConfigPath, saveArchivePolicy } from "../archive-config.js";
+import { discoverArchiveImports } from "../archive-import.js";
 import { SharedArchiveService, type ArchiveContext } from "../archive-service.js";
 import type { ArchiveInput, ArchivePage, ArchiveRead, ArchiveSummary } from "../archive-types.js";
 
@@ -35,6 +36,20 @@ async function fixture(run: (f: Fixture) => void | Promise<void>): Promise<void>
 	try { await run({ root, agentDir, sessions, projectA, projectB, service, context }); }
 	finally { service.close(); fs.rmSync(root, { recursive: true, force: true }); }
 }
+test("bulk discovery accepts encoded U+FFFD but rejects an invalid byte with the same display name", { skip: process.platform !== "linux" }, async () => {
+	await fixture(async f => {
+		const root = fs.realpathSync(f.sessions);
+		const valid = join(root, "sample-\uFFFD.jsonl");
+		fs.writeFileSync(valid, "");
+		const scan = () => discoverArchiveImports(root, () => {});
+		assert.deepEqual((await scan()).candidates.map(file => file.path), [valid]);
+		const invalid = Buffer.concat([Buffer.from(join(root, "sample-")), Buffer.from([0xff]), Buffer.from(".jsonl")]);
+		fs.writeFileSync(invalid, "", { flag: "wx" });
+		try { await assert.rejects(scan, /requires valid UTF-8 paths/); }
+		finally { fs.unlinkSync(invalid); }
+	});
+});
+
 const message = (id: string, text = "bulkfixture accepted", parentId: string | null = null): ArchiveInput["entry"] => ({
 	id, parentId, type: "message", timestamp: "2026-01-02T03:04:05.000Z",
 	message: { role: "user", content: text, timestamp: 100 },

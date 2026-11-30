@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -17,6 +18,10 @@ export interface ImportInventory { root: string; candidates: ImportCandidate[]; 
 /** Reasons are fixed, human-safe strings, never native/parser input snippets. */
 export class ArchiveImportFailure extends Error {
 	constructor(readonly reason: string, readonly stop = false, readonly changed = false) { super(reason); }
+}
+function decodeImportPath(bytes: Buffer): string {
+	if (!isUtf8(bytes)) throw new ArchiveImportFailure("Bulk preview requires valid UTF-8 paths; no partial preview was retained.");
+	return bytes.toString("utf8");
 }
 const changedSource = () => new ArchiveImportFailure("Source or reviewed directory changed; replacement was not imported.", false, true);
 function directoryIdentity(stat: BigIntStats): DirectoryIdentity { return { dev: stat.dev, ino: stat.ino, mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs }; }
@@ -51,7 +56,7 @@ export async function discoverArchiveImports(path: string, check: () => void): P
 	if (!isAbsolute(path)) throw new ArchiveImportFailure("Bulk import requires an absolute directory.");
 	check();
 	try {
-		const root = await realpath(path); check();
+		const root = decodeImportPath(await realpath(path, { encoding: "buffer" })); check();
 		const stat = await lstat(root, { bigint: true }); check();
 		if (!stat.isDirectory() || stat.isSymbolicLink()) throw new ArchiveImportFailure("Bulk import root must be a readable directory.");
 		let manifestBytes = 0, visited = 0, skipped = 0;
@@ -70,7 +75,8 @@ export async function discoverArchiveImports(path: string, check: () => void): P
 		const walk = async (directory: ImportDirectory, depth: number): Promise<void> => {
 			if (depth > ARCHIVE_IMPORT_LIMITS.depth) throw new ArchiveImportFailure("Bulk preview exceeds the directory depth limit (64); choose a smaller root.");
 			await verifyDirectories(directory, check, true); check();
-			const handle = await opendir(directory.path);
+			// Keep streaming string Dirents, with one code unit per filename byte.
+			const handle = await opendir(directory.path, { encoding: "latin1" });
 			try {
 				check();
 				await verifyDirectories(directory, check, true); check();
@@ -79,14 +85,15 @@ export async function discoverArchiveImports(path: string, check: () => void): P
 					if (!entry) break;
 					if (++visited > ARCHIVE_IMPORT_LIMITS.entries) throw new ArchiveImportFailure("Bulk preview exceeds the 50,000 visited-entry limit; choose a smaller root.");
 					await verifyDirectories(directory, check, true); check();
-					const path = join(directory.path, entry.name);
+					const name = /[^\x00-\x7f]/.test(entry.name) ? decodeImportPath(Buffer.from(entry.name, "latin1")) : entry.name;
+					const path = join(directory.path, name);
 					const info = await lstat(path, { bigint: true }); check();
 					// The cursor's type and lstat must agree if a race changed it.
 					if (entry.isSymbolicLink() !== info.isSymbolicLink() || entry.isDirectory() !== info.isDirectory() || entry.isFile() !== info.isFile()) throw changedSource();
 					if (info.isSymbolicLink()) { skipped++; continue; }
 					if (info.isDirectory()) { await walk(makeDirectory(path, info, directory), depth + 1); check(); continue; }
 					if (!info.isFile() || info.nlink !== 1n) { skipped++; continue; }
-					if (!entry.name.endsWith(".jsonl")) continue;
+					if (!name.endsWith(".jsonl")) continue;
 					if (candidates.length >= ARCHIVE_IMPORT_LIMITS.candidates) throw new ArchiveImportFailure("Bulk preview exceeds the 10,000 candidate limit; choose a smaller root.");
 					budget(path, 512);
 					candidates.push({ index: candidates.length, path, identity: fileIdentity(info), parent: directory });

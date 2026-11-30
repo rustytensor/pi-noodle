@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -62,18 +63,42 @@ test("quiet metadata change alters the fingerprint", async () => {
 test("quiet inventory above its entry cap returns a clear refusal", async () => {
 	const f = fixture(); try { const dir = join(f.cwd, "inventory"); mkdirSync(dir); writeFileSync(join(dir, "a"), "a"); writeFileSync(join(dir, "b"), "b"); const result = await execute(record(f.cwd, { kind: "path_quiet", path: dir, quietMinutes: 1 }, { maxDirectoryEntries: 2 })); assert.equal(result.kind, "refused"); assert.equal(result.detail, "Quiet inventory exceeds its entry, depth, or 8 MiB metadata limit."); } finally { f.close(); }
 });
-function simulatedSupervisor() {
+function simulatedSupervisor(worker = false, outputTailChars = 500) {
 	const clock = new FakeClock(), kills: Array<[number, string]> = [], outputs: string[] = [], handlers = new Map<string, () => void>();
-	const child = Object.assign(new EventEmitter(), { pid: 12345, stdin: { destroy() {} }, stdout: Object.assign(new EventEmitter(), { destroy() {} }), stderr: Object.assign(new EventEmitter(), { destroy() {}, resume() {} }) });
-	const spec = { id: "clock-fixture", cwd: "/synthetic", deadline: clock.now() + 60_000, checkTimeoutSeconds: 20, outputTailChars: 500, maxDirectoryEntries: 2000, condition: { kind: "command", command: "foreground predicate" } };
+	const child = Object.assign(new EventEmitter(), { pid: 12345, stdin: { destroy() {} }, stdout: new PassThrough(), stderr: new PassThrough() });
+	const spec = { worker, id: "clock-fixture", cwd: "/synthetic", deadline: clock.now() + 60_000, checkTimeoutSeconds: 20, outputTailChars, maxDirectoryEntries: 2000, condition: { kind: "command", command: "foreground predicate" } };
 	const req = createRequire(import.meta.url);
 	runInNewContext(WATCHER_SUPERVISOR_SOURCE, {
 		require: (name: string) => name === "node:child_process" ? { spawn: () => child } : req(name),
-		process: { argv: ["node", JSON.stringify(spec)], execPath: "/fixture/node", kill: (pid: number, signal: string) => kills.push([pid,signal]), on: (event: string, handler: () => void) => handlers.set(event, handler), stdout: { write: (text: string, done: () => void) => { outputs.push(text); done(); } }, exit() {} },
+		process: { stdin: new PassThrough(), chdir() {}, argv: ["node", JSON.stringify(spec)], execPath: "/fixture/node", kill: (pid: number, signal: string) => kills.push([pid,signal]), on: (event: string, handler: () => void) => handlers.set(event, handler), stdout: { write: (text: string, done: () => void) => { outputs.push(text); done(); } }, exit() {} },
 		Date: { now: () => clock.now() }, setTimeout: clock.setTimer.bind(clock), clearTimeout: clock.clearTimer.bind(clock), Buffer,
 	});
 	return { clock, kills, outputs, handlers, child };
 }
+test("worker merges completed characters from independent pipes into one bounded tail", () => {
+	for (const [limit, expected, omitted] of [[5, 'ab€😀', false], [4, 'b€😀', true]] as const) {
+		const { child, outputs } = simulatedSupervisor(true, limit);
+		const face = Buffer.from('😀'), euro = Buffer.from('€');
+		child.stdout.write(Buffer.concat([Buffer.from('a'), face.subarray(0, 2)]));
+		child.stderr.write(Buffer.concat([Buffer.from('b'), euro.subarray(0, 1)]));
+		child.stderr.write(euro.subarray(1)); child.stdout.write(face.subarray(2));
+		child.emit('close', 0, null);
+		const value = JSON.parse(outputs[0]!);
+		assert.equal(value.output, expected); assert.equal(value.omitted, omitted); assert.equal(value.code, 0);
+	}
+});
+test("supervisor decodes split worker JSON before enforcing its UTF-16 limit", () => {
+	const value = { version: 1, id: 'clock-fixture', kind: 'result', code: 0, output: '😀', detail: '', omitted: false };
+	for (const length of [32768, 32769]) {
+		const { child, outputs } = simulatedSupervisor();
+		const bytes = Buffer.from(JSON.stringify(value).padEnd(length)), split = bytes.indexOf(Buffer.from('😀')) + 2;
+		child.stdout.write(bytes.subarray(0, split)); child.stdout.write(bytes.subarray(split));
+		child.emit('close', 0, null);
+		assert.equal(outputs.length, 1);
+		if (length === 32768) assert.deepEqual(JSON.parse(outputs[0]!), value);
+		else assert.equal(JSON.parse(outputs[0]!).detail, 'Invalid oversized check result.');
+	}
+});
 test("supervisor runtime limit uses fake time and kills the worker process group once", async () => {
 	const h = simulatedSupervisor(); await h.clock.advance(19_999); assert.equal(h.kills.length, 0);
 	await h.clock.advance(1); assert.deepEqual(h.kills, [[-12345, "SIGKILL"]]); assert.equal(JSON.parse(h.outputs[0]!).kind, "failed");

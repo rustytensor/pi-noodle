@@ -14,7 +14,7 @@ export const WATCHER_SUPERVISOR_SOURCE = String.raw`(function main() {
     // Checks cannot inherit it. This is best effort, not protection from same-user code.
     process.stdin.on('end', () => killGroup(process.pid)); process.stdin.resume();
     let tail = '', omitted = false, finished = false;
-    const append = data => { const text = data.toString('utf8'); tail += text; if (tail.length > spec.outputTailChars) { omitted = true; tail = tail.slice(-spec.outputTailChars); } };
+    const append = text => { tail += text; if (tail.length > spec.outputTailChars) { omitted = true; tail = tail.slice(-spec.outputTailChars); } };
     const done = value => { if (finished) return; finished = true; emit({ ...value, output: value.output || tail, omitted: value.omitted || omitted }); };
     const fail = () => done(result('failed', 'The check could not read or execute its target.'));
     const noLinks = target => {
@@ -31,7 +31,7 @@ export const WATCHER_SUPERVISOR_SOURCE = String.raw`(function main() {
       const condition = spec.condition;
       if (condition.kind === 'command') {
         const child = cp.spawn('/bin/sh', ['-c', condition.command], { cwd: spec.cwd, env, stdio: ['ignore','pipe','pipe'] });
-        child.stdout.on('data', append); child.stderr.on('data', append);
+        child.stdout.setEncoding('utf8').on('data', append); child.stderr.setEncoding('utf8').on('data', append);
         child.on('error', fail);
         child.on('close', (code, signal) => {
           child.stdout.destroy(); child.stderr.destroy();
@@ -88,8 +88,8 @@ export const WATCHER_SUPERVISOR_SOURCE = String.raw`(function main() {
       child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
       emit(value);
     };
-    child.stdout.on('data', chunk => {
-      text += chunk.toString('utf8');
+    child.stdout.setEncoding('utf8').on('data', chunk => {
+      text += chunk;
       if (text.length > 32768) finish(result('failed', 'Invalid oversized check result.'));
     });
     // Worker stderr is not accumulated or logged. Worker errors have bounded notices.

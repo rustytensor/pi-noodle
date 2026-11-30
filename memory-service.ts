@@ -83,6 +83,10 @@ export class SharedMemoryService implements MemoryEditorService {
 	close(): void { try { this.store.close(); } finally { this.generation++; } }
 
 	policy(ctx: MemoryContext): MemoryPolicy {
+		return this.observePolicy(ctx).policy;
+	}
+
+	private observePolicy(ctx: MemoryContext): { policy: MemoryPolicy; trusted: boolean } {
 		let trusted = false;
 		try { trusted = ctx.isProjectTrusted() === true; } catch { /* Throwing trust is denial, never a stale grant. */ }
 		const resolution = resolveMemoryPolicy(ctx.cwd, this.agentDir, trusted);
@@ -100,11 +104,14 @@ export class SharedMemoryService implements MemoryEditorService {
 		}
 		if (previous !== undefined && previous !== key) this.invalidate();
 		if (resolution.errors.length) this.warn(ctx, "config", "Shared memory is paused: its settings could not be read safely. Check the reported global/project settings files.");
-		return policy;
+		return { policy, trusted };
 	}
 
 	prepare(ctx: MemoryContext): MemoryPolicy {
-		const policy = this.policy(ctx);
+		return this.applyDisclosure(ctx, this.policy(ctx));
+	}
+
+	private applyDisclosure(ctx: MemoryContext, policy: MemoryPolicy): MemoryPolicy {
 		if (!policy.enabled || this.disclosed) return policy;
 		try {
 			if (!hasMemoryDisclosure(this.agentDir)) {
@@ -339,8 +346,9 @@ export class SharedMemoryService implements MemoryEditorService {
 	}
 
 	status(ctx: MemoryContext): string {
-		const policy = this.prepare(ctx);
-		return `Shared memory ${policy.enabled ? "ON" : "OFF"}${ctx.isProjectTrusted() ? "" : " (paused: project is untrusted)"}; capture ${policy.capture ? "on" : "off"}; recall ${policy.recall ? "on" : "off"}${policy.enabled ? "" : " (all access paused)"}.\nStore: ${JSON.stringify(this.store.path)}\n/noodle-memory help for controls, inspect/edit/forget. Settings default to global; global off cannot be overridden by a project.`;
+		const observation = this.observePolicy(ctx);
+		const policy = this.applyDisclosure(ctx, observation.policy);
+		return `Shared memory ${policy.enabled ? "ON" : "OFF"}${observation.trusted ? "" : " (paused: project is untrusted)"}; capture ${policy.capture ? "on" : "off"}; recall ${policy.recall ? "on" : "off"}${policy.enabled ? "" : " (all access paused)"}.\nStore: ${JSON.stringify(this.store.path)}\n/noodle-memory help for controls, inspect/edit/forget. Settings default to global; global off cannot be overridden by a project.`;
 	}
 
 	private require(ctx: MemoryContext, capability?: "capture" | "recall"): void {

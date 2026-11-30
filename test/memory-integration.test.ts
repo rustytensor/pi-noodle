@@ -125,6 +125,25 @@ function files(path: string): string[] { return readdirSync(path, { recursive: t
 const user = (text: string, timestamp = 100) => ({ role: "user" as const, content: text, timestamp });
 const assistant = (text: string, timestamp = 200, stopReason = "stop") => ({ role: "assistant", content: [{ type: "text", text }], timestamp, stopReason });
 
+test("memory status observes trust once and invalidates on denial and recovery", () => fixture(f => {
+	let reads = 0, changes = 0, unavailable = false;
+	const ctx = f.context(f.projectA, "status-session", () => {
+		reads++;
+		if (unavailable) throw new Error("Trust unavailable");
+		return true;
+	});
+	f.service.onChange(() => { changes++; });
+	assert.match(f.service.status(ctx), /^Shared memory ON; capture on; recall on/);
+	assert.equal(reads, 1);
+	const epoch = f.service.epoch;
+	unavailable = true;
+	assert.match(f.service.status(ctx), /^Shared memory OFF \(paused: project is untrusted\); capture off; recall off/);
+	assert.deepEqual([reads, changes, f.service.epoch], [2, 1, epoch + 1]);
+	unavailable = false;
+	assert.match(f.service.status(ctx), /^Shared memory ON; capture on; recall on/);
+	assert.deepEqual([reads, changes, f.service.epoch], [3, 2, epoch + 2]);
+}));
+
 test("unrelated model/thinking set and clear cannot erase a corrupt memory-off setting and resume capture", async () => {
 	for (const scope of ["global", "project"] as const) await fixture(async f => {
 		const ctx = f.context();

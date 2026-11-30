@@ -222,6 +222,15 @@ test("fork tags in private namespace count without replacing colliding parent ta
 	fails(check(r, ["--tag-prefix", "refs/tags/"]), /refs\/policy/);
 });
 
+test("a changelog release date must be a calendar date", (t) => {
+	const r = repo(t);
+	const invalid = "## [1.5.0] - 1900-02-29\n\n- Fixture.\n";
+	writeFileSync(join(r.cwd, "CHANGELOG.md"), invalid);
+	const head = commit(r.cwd);
+	annotate(r.cwd, head, "v1.5.0");
+	fails(check(r), /first released changelog entry/);
+});
+
 test("release metadata and dated first released changelog must match on every new commit", async (t) => {
 	const mutations: Array<[string, (cwd: string) => void]> = [
 		["manifest", (cwd) => { const pkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")); pkg.version = "1.6.0"; writeFileSync(join(cwd, "package.json"), JSON.stringify(pkg)); }],

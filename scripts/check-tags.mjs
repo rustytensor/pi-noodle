@@ -43,9 +43,13 @@ export function releaseMetadata(sha, tag) {
 	const readmeVersions = [...read("README.md").matchAll(/<strong>Current version:<\/strong>\s*([^\s<]+)/g)].map((m) => m[1]);
 	if (readmeVersions.length !== 1 || readmeVersions[0] !== version) throw new Error(`${tag}: README current version mismatch`);
 	const changelog = read("CHANGELOG.md");
-	const entries = [...changelog.matchAll(/^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm)];
+	// Count headings independently of their date syntax so a malformed one cannot disappear.
+	const entries = [...changelog.matchAll(/^## \[([^\]\r\n]+)\](.*)$/gm)];
 	const released = entries.filter((entry) => entry[1] !== "Unreleased");
-	if (released[0]?.[1] !== version || !released[0]?.[2] || released.filter((entry) => entry[1] === version).length !== 1) {
+	const date = /^ - (\d{4}-\d{2}-\d{2})[ \t]*$/.exec(released[0]?.[2] ?? "")?.[1];
+	const timestamp = date ? Date.parse(`${date}T00:00:00.000Z`) : NaN;
+	if (released[0]?.[1] !== version || !Number.isFinite(timestamp) ||
+		new Date(timestamp).toISOString().slice(0, 10) !== date || released.filter((entry) => entry[1] === version).length !== 1) {
 		throw new Error(`${tag}: first released changelog entry must be unique, dated, and match the version`);
 	}
 	const start = released[0].index + released[0][0].length;

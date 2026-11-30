@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.44] - 2026-11-30
+
+### Fixed
+- Do not retry a failed temporary-file close when saving archive, memory, model/thinking settings or vault metadata. A close error stops publication and leaves the original file unchanged.
+
 ## [1.15.43] - 2026-11-30
 
 ### Fixed

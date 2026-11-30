@@ -278,8 +278,9 @@ function writeConfig(path: string, config: Config): void {
 		created = true;
 		writeFileSync(fd, text, "utf8");
 		fsyncSync(fd);
-		closeSync(fd);
-		fd = undefined;
+		const closing = fd;
+		fd = undefined; // A close error does not mean the descriptor is still ours.
+		closeSync(closing);
 		directories(dirname(path), false);
 		regularFile(path); // Recheck the target before replacement; never replace a symlink.
 		renameSync(temporary, path);

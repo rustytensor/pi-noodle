@@ -574,7 +574,10 @@ export class ArchiveVaultFiles {
 			if (before ? !current || !unchanged(before.info, current) : !!current) fail("UNSAFE_STORAGE");
 			const temp = stat(temporary), held = fstatSync(fd);
 			if (!temp || !same(owned, temp) || !unchanged(temp, held) || held.size !== Buffer.byteLength(text)) fail("UNSAFE_STORAGE");
-			regular(held); closeSync(fd); fd = undefined;
+			regular(held);
+			const closing = fd;
+			fd = undefined; // A close error does not mean the descriptor is still ours.
+			closeSync(closing);
 			renameSync(temporary, p.state); pending = false;
 			this.syncDirectory(p.root); // A failed/uncertain rename or fsync is never replayed.
 		} finally {

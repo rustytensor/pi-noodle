@@ -185,8 +185,9 @@ function writeNoodleConfigFile(path: string, config: NoodleConfigFile): void {
 		// our open descriptor before publication; new files retain the private default.
 		if (mode !== undefined && process.platform !== "win32") fchmodSync(fd, mode);
 		fsyncSync(fd);
-		closeSync(fd);
-		fd = undefined;
+		const closing = fd;
+		fd = undefined; // A close error does not mean the descriptor is still ours.
+		closeSync(closing);
 		// Same-directory rename means readers see either the old or complete new file.
 		renameSync(temporaryPath, path);
 		created = false;

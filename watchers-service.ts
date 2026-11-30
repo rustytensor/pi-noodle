@@ -190,6 +190,7 @@ export class WatcherService {
 	}
 	retire(): void {
 		this.generation++;
+		if (this.records.length === 0) return;
 		for (const record of this.records) {
 			if (record.state === "running") {
 				record.state = "finished"; record.reason = "lost"; record.detail = "Checking stopped on session replacement, navigation, reload, or exit; no check was replayed."; record.finishedAt = this.elapsedNow(record); record.delivery = "pending";

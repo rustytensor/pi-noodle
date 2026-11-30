@@ -38,9 +38,23 @@ function harness(enabled = true) {
 		shutdown: async () => { await emit("session_shutdown"); f.close(); },
 	};
 }
-test("factory exposes only hidden declarations, starts no timers and writes no session entries", async () => {
-	const h = harness(false); try { assert.equal(h.tools.get("noodle_watcher_set").exposure, "hidden"); assert.equal(h.clock.timers.size,0); assert.equal(h.entries.length,0); await h.emit("session_start"); assert.equal(h.entries.length,0); } finally { await h.shutdown(); }
-});
+for (const boundary of ["session_shutdown", "session_before_tree"]) {
+	test(`default-off watchers leave no entries or timers through ${boundary}`, async () => {
+		const h = harness(false);
+		try {
+			assert.equal(h.tools.get("noodle_watcher_set").exposure, "hidden");
+			assert.equal(h.entries.length, 0);
+			assert.equal(h.clock.timers.size, 0);
+			await h.emit("session_start");
+			await h.controller.command("status", h.ctx);
+			assert.equal(h.entries.length, 0);
+			assert.equal(h.clock.timers.size, 0);
+			await h.emit(boundary);
+			assert.equal(h.entries.length, 0);
+			assert.equal(h.clock.timers.size, 0);
+		} finally { h.close(); }
+	});
+}
 test("displayed, launched and repeated command bytes and cwd are identical, supervisor included", async () => {
 	const h = harness(); try {
 		await h.emit("session_start"); await h.set(); const r = h.controller.service.list()[0]!;

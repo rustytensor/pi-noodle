@@ -247,6 +247,40 @@ test("ergonomic preview wheel scrolls cached text without moving the selected no
 	assert.equal(f.calls.gets.length, gets);
 });
 
+test("refresh rereads a same-ID preview and clears it on an empty last page", async (t) => {
+	const f = fixture(t, 21); await settle();
+	assert.match(await key(f, "]"), /Body 0\b/);
+	const row = f.records[0]!;
+	row.text = "Revised fixture body";
+	f.notify();
+	assert.doesNotMatch(f.screen(), /Revised fixture body/);
+	assert.match(await key(f, "R"), /Revised fixture body/);
+	assert.deepEqual(f.calls.gets.at(-1), [row.id, "current"]);
+	const reads = f.calls.gets.length;
+	f.records.shift();
+	const empty = await key(f, "R");
+	assert.match(empty, /No notes on this page/);
+	assert.doesNotMatch(empty, /Revised fixture body/);
+	assert.equal(f.calls.gets.length, reads);
+});
+
+test("details refresh follows the inspected identity, not its old list index", async (t) => {
+	const f = fixture(t, 2, { columns: 80 }); await settle();
+	assert.match(await key(f, "\r"), /Memory details/);
+	const row = f.records[1]!;
+	row.text = "Reordered fixture body";
+	f.records[0]!.updatedAt = row.updatedAt + 1;
+	const details = await key(f, "r");
+	assert.match(details, /Memory details/);
+	assert.match(details, /Reordered fixture body/);
+	assert.deepEqual(f.calls.gets.at(-1), [row.id, "current"]);
+	f.records.pop();
+	const browser = await key(f, "r");
+	assert.match(browser, /Your memories/);
+	assert.doesNotMatch(browser, /Memory details|Reordered fixture body/);
+	assert.deepEqual(f.calls.gets.at(-1), [f.records[0]!.id, "current"]);
+});
+
 test("cached note-only browser uses exact API, pagination and explicit refresh; no render reads", async (t) => {
 	const f = fixture(t, 45); await settle();
 	assert.equal(f.calls.lists.length, 1); assert.deepEqual(f.calls.lists[0], { scope: "current", sort: "updated", offset: 0, limit: 20 });

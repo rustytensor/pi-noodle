@@ -208,12 +208,21 @@ export class MemoryEditorOverlay implements Component, Focusable {
 		const query = { ...this.query, offset };
 		void this.operation("Loading notes…", () => this.backend.list(query), (page) => {
 			this.query = query; this.page = { ...page, records: page.records.map((r) => ({ ...r })) };
-			this.index = Math.min(this.index, Math.max(0, page.records.length - 1)); this.listTop = 0;
+			const inspected = this.mode === "inspect" ? this.record?.id : undefined;
+			const detailIndex = inspected === undefined ? -1 : page.records.findIndex((row) => row.id === inspected);
+			this.index = detailIndex >= 0 ? detailIndex : Math.min(this.index, Math.max(0, page.records.length - 1));
+			this.listTop = 0; this.inspectScroll = 0;
+			this.previewSeq++; this.record = undefined;
 			this.needsRefresh = false;
 			const filtered = query.scope !== "current" || query.category || query.lane || query.query;
 			this.notice = page.total ? "" : filtered
 				? "No notes match. F2–F5 adjust filters · Ctrl+F searches · N creates a note."
 				: "No curated notes here yet. N creates your first note · F1 shows all keys.";
+			if (this.mode === "inspect") {
+				// Re-enter details only after an explicit read of the same note succeeds.
+				this.mode = "browse";
+				if (detailIndex >= 0) { this.load("inspect", inspected); return; }
+			}
 			this.preview();
 		});
 	}

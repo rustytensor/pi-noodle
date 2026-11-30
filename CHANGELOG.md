@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.31] - 2026-11-30
+
+### Fixed
+- Refresh the curated note body along with its list, clear the preview on an empty page and keep details tied to the same note across reorder.
+
 ## [1.15.30] - 2026-11-30
 
 ### Fixed

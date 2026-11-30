@@ -150,6 +150,7 @@ test("drops recognizable credential dumps/auth documents rather than remembering
 	for (const input of [
 		"[default]\naws_access_key_id=fixture-access\naws_secret_access_key=fixture-secret",
 		"[profile fixture]\naws_session_token=fixture-session",
+		"Keep this note.\n[fixture-team]\nregion=fixture-region\naws_secret_access_key = fixture-secret\nKeep this too.",
 		'{"type":"service_account", "private_key_id":"fixture-id", "client_email":"fixture@example.test"}',
 		'{"access_token":"fixture-access", "refresh_token":"fixture-refresh", "expires_in":3600}',
 		"Credentials:\nusername=fixture\npassword=fixture-password\nRemember Python.",
@@ -159,6 +160,11 @@ test("drops recognizable credential dumps/auth documents rather than remembering
 	]) assert.deepEqual(sanitizeMemoryText(input), { text: "", redacted: true, omitted: true });
 	assertSafe('{"access_token":"<access-token>", "refresh_token":"<refresh-token>"}');
 	assertSafe("[default]\nregion=fixture-region");
+	const example = "[fixture-team]\naws_access_key_id=${FIXTURE_ID}\naws_secret_access_key=<example-key>";
+	assertSafe(example);
+	assert.deepEqual(sanitizeMemoryText(`${example}\npassword=fixture-password`), {
+		text: `${example}\npassword=[REDACTED]`, redacted: true, omitted: false,
+	});
 });
 
 test("strips ANSI, bracketed-paste markers, CR/C0/C1 and misleading bidi controls", () => {

@@ -87,9 +87,15 @@ function isCredentialBlock(text: string): boolean {
 	const secrets = [...text.matchAll(assignments())].filter((match) => !isExampleOrReference(match[2]));
 	if (!secrets.length) return false;
 	// Known credential-file shapes/dump labels: omit the whole capture, not a partial fact.
-	return /(?:^|\n)[ \t]*\[(?:default|profile[^\]\n]*)\]/i.test(text)
-		&& /\baws_(?:access_key_id|secret_access_key|session_token)\s*=/i.test(text)
-		|| /["']type["']\s*:\s*["']service_account["']/i.test(text)
+	const section = /^[ \t]*\[[^\[\]\n]+\][ \t]*(?:[;#].*)?$/m.exec(text);
+	if (section) {
+		const awsField = new RegExp(String.raw`^[ \t]*aws_(?:access_key_id|secret_access_key|session_token)[ \t]*=(?!=)[ \t]*(${SECRET_VALUE})`, "gim");
+		awsField.lastIndex = section.index + section[0].length;
+		for (const field of text.matchAll(awsField)) {
+			if (!isExampleOrReference(field[1])) return true;
+		}
+	}
+	return /["']type["']\s*:\s*["']service_account["']/i.test(text)
 			&& /["'](?:private_key|private_key_id)["']\s*:/i.test(text)
 		|| /(?:^|\n)[ \t]*(?:#+[ \t]*)?(?:credentials|secrets|passwords|auth(?:entication)? dump)[ \t]*:[ \t]*(?:\n|$)/i.test(text)
 		|| /["']access_token["']\s*:/i.test(text) && /["']refresh_token["']\s*:/i.test(text) && secrets.length >= 2;

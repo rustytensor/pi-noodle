@@ -43,7 +43,8 @@ class FakeRuntime {
 	getThinkingLevel() { return "low"; }
 	getRepoToolsDetailLabel() { return "local tools only"; }
 	getDisplayEntries() { return []; }
-	setToolAccessEnabled() {}
+	readonly repoTransitions: boolean[] = [];
+	setToolAccessEnabled(enabled: boolean) { this.repoTransitions.push(enabled); }
 	addSystemMessage() {}
 	describeSessionTree() { return "tree"; }
 	async compactNoodleContext() {}
@@ -138,6 +139,36 @@ try {
 		}
 		assert.equal(h.customOptions.overlayOptions().maxHeight, "82%");
 		assert.equal(h.customOptions.overlayOptions().anchor, "center");
+		await h.event("session_shutdown"); await opened;
+	}
+	for (const enabledAtPublication of [false, true]) {
+		const h = harness();
+		h.ctx.isProjectTrusted = () => true;
+		await h.event("session_start");
+		const gate = deferred(), create = NoodleSideSessionRuntime.create;
+		NoodleSideSessionRuntime.create = async (options) => {
+			const runtime = await create(options);
+			await gate.promise;
+			return runtime;
+		};
+		const opened = h.command("noodle");
+		await until(() => h.runtimes.length === 1 && !!h.overlay);
+		const runtime = h.runtimes[0]!, view = h.overlay.view;
+		view.toggleToolAccess();
+		assert.equal(view.isToolAccessEnabled(), true);
+		assert.equal(runtime.options.toolAccessProvider(), false, "bind must not start MCP before access-off can reach the runtime");
+		await h.command("noodle", "access off");
+		if (enabledAtPublication) view.toggleToolAccess();
+		gate.resolve();
+		await until(() => view.isReady());
+		assert.equal(runtime.options.toolAccessProvider(), enabledAtPublication);
+		assert.equal(runtime.repoTransitions.includes(true), enabledAtPublication, "publish the latest grant, not the boot snapshot");
+		if (enabledAtPublication) {
+			await h.command("noodle", "access off");
+			assert.equal(runtime.options.toolAccessProvider(), false);
+			assert.equal(runtime.repoTransitions.at(-1), false, "revocation must reach the setter that shuts down native MCP");
+		}
+		assert.equal(h.runtimes.length, 1);
 		await h.event("session_shutdown"); await opened;
 	}
 	for (const mode of ["rpc", "json", "print"]) {

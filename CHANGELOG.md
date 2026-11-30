@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.41] - 2026-11-30
+
+### Fixed
+- Keep Repo tools off until the side runtime is available for revocation, then apply the current grant rather than the one seen before asynchronous boot.
+
 ## [1.15.40] - 2026-11-30
 
 ### Fixed

@@ -1866,7 +1866,12 @@ async function ensureRuntime(pi: ExtensionAPI, state: MainState, ctx: ExtensionC
 			pi.appendEntry(NOODLE_SESSION_REF_CUSTOM_TYPE, sessionRef);
 		}
 
-		const runtime = await NoodleSideSessionRuntime.create({
+		// Binding extensions can start native MCP before create() returns. Keep Repo
+		// tools off until access-off can reach this exact runtime for shutdown.
+		let runtime: NoodleSideSessionRuntime | undefined;
+		const toolAccessProvider = () => isCurrentBoot() && checkTransientTrust(state)
+			&& runtime !== undefined && state.runtime === runtime && state.allowSideTools;
+		runtime = await NoodleSideSessionRuntime.create({
 			bridge: state.bridge,
 			cwd: ctx.cwd,
 			projectTrusted: ctx.isProjectTrusted(),
@@ -1881,7 +1886,7 @@ async function ensureRuntime(pi: ExtensionAPI, state: MainState, ctx: ExtensionC
 			sessionFile,
 			systemPromptProvider: () => state.systemPrompt,
 			mainContextProvider: () => state.mainContext,
-			toolAccessProvider: () => isCurrentBoot() && checkTransientTrust(state) && state.allowSideTools,
+			toolAccessProvider,
 			communicationPermissionsProvider: () => {
 				const permitted = isCurrentBoot() && checkTransientTrust(state);
 				return { allowFollowUpToMain: permitted && state.allowFollowUpToMain, allowSteerToMain: permitted && state.allowSteerToMain };
@@ -1914,6 +1919,7 @@ async function ensureRuntime(pi: ExtensionAPI, state: MainState, ctx: ExtensionC
 		}
 
 		state.runtime = runtime;
+		if (toolAccessProvider()) runtime.setToolAccessEnabled(true);
 		state.bridge.setWorkingMessage(undefined);
 		return runtime;
 	})().catch((error) => {

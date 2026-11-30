@@ -76,6 +76,15 @@ test("redacts HTTP auth/cookie headers, inline curl headers and header JSON", ()
 	assert.equal(sanitizeMemoryText("Bearer fixture-auth-token. Keep local tests.").text, "Bearer [REDACTED]. Keep local tests.");
 });
 
+test("quoted inline cookie headers redact every parameter, not just the first cookie", () => {
+	for (const quote of ["'", '"']) {
+		for (const header of ["Cookie", "Set-Cookie"]) {
+			const output = assertRedacted(`curl -H ${quote}${header}: a=fixture-first; b=fixture-second${quote} https://example.test`, ["fixture-first", "fixture-second"]);
+			assert.equal(output, `curl -H ${quote}${header}: [REDACTED]${quote} https://example.test`);
+		}
+	}
+});
+
 test("redacts password phrases, CLI flags and URL passwords", () => {
 	for (const input of [
 		"My password is fixture-password. Remember my editor preference.",

@@ -116,6 +116,10 @@ export function sanitizeMemoryText(input: string, maxBytes = DEFAULT_MAX_BYTES):
 	// Whole header values include cookie/digest parameters, not just the first token.
 	text = text.replace(/^([ \t]*(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|X-Api-Key|X-Auth-Token)[ \t]*:[ \t]*)([^\n]*)$/gim,
 		(_match, prefix: string, value: string) => prefix + replaceValue(value));
+	// In a quoted header argument the quote, not a semicolon, bounds the value.
+	text = text.replace(/("(?:Set-)?Cookie[ \t]*:[ \t]*)((?:[^"\\\n]|\\[^\n])*)|('(?:Set-)?Cookie[ \t]*:[ \t]*)([^'\n]*)/gi,
+		(_match, doublePrefix, doubleValue, singlePrefix, singleValue) =>
+			(doublePrefix ?? singlePrefix) + replaceValue(doubleValue ?? singleValue));
 	// Inline curl/HTTP examples and JSON headers, including quoted header names.
 	text = text.replace(/(\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?(?:Bearer|Basic|Token)[ \t]+)([^\s"'`,;<>]+)/gi,
 		(_match, prefix: string, value: string) => prefix + replaceValue(value));

@@ -581,6 +581,11 @@ export class MemoryStore {
 		if (scope === "current") { where.push("(r.scope='global' OR (r.scope='project' AND r.project=?))"); args.push(query.project); }
 		else if (scope === "global") where.push("r.scope='global'");
 		if (query.kind) { where.push("r.kind=?"); args.push(query.kind); }
+		if (query.excludeSessionId !== undefined) {
+			string(query.excludeSessionId, "session ID", 512);
+			where.push("r.session_id <> ?");
+			args.push(query.excludeSessionId);
+		}
 		args.push(limit);
 		if (!this.existing()) return [];
 		// FTS5 tokenizes Unicode-normalized text. Quote EVERY literal term: user

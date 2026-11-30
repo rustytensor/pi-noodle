@@ -33,6 +33,7 @@ export interface MemoryInput {
 }
 export interface MemoryQuery {
 	project: string;
+	excludeSessionId?: string;
 	scope?: "current" | "global" | "all";
 	kind?: MemoryKind;
 	query?: string;

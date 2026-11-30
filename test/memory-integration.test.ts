@@ -872,6 +872,24 @@ test("real side memory tools work with Repo tools OFF and cannot be enabled by t
 	});
 });
 
+test("higher-ranked current-session conversations do not crowd prior sessions out of recall", async () => {
+	await fixture(f => {
+		const ctx = f.context(), prior = f.context(f.projectA, "prior");
+		for (const marker of ["alpha", "beta"]) {
+			f.service.capture(user(`echocanary prior reference ${marker}`, 901), "main", prior);
+		}
+		for (let i = 0; i < 4; i++) {
+			f.service.capture(user(`echocanary echocanary echocanary current${i}`, 902 + i), "main", ctx);
+		}
+		const top = f.service.store.list({ project: f.projectA, kind: "conversation", query: "echocanary", limit: 4 });
+		assert.deepEqual(top.map(row => row.source.sessionId), Array(4).fill(ctx.sessionManager.getSessionId()));
+		const recalled = f.service.recall("echocanary", ctx) ?? "";
+		assert.match(recalled, /prior reference alpha/);
+		assert.match(recalled, /prior reference beta/);
+		assert.doesNotMatch(recalled, /current\d/);
+	});
+});
+
 test("natural and long recall queries remain locally bounded; current-session captures are not echoed back", async t => {
 	await fixture(async f => {
 		const ctx = f.context(), extension = mount(f.service, "main", ctx); await extension.emit("session_start");

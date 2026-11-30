@@ -84,6 +84,7 @@ export function checkTags({ head = "HEAD", baseline = POLICY_BASELINE, tagPrefix
 	const commits = git("rev-list", tip, `^${exempt}`).split("\n").filter(Boolean);
 	const required = new Set(commits);
 	const covered = new Set();
+	const targetByName = new Map();
 	const errors = [];
 	const prefixes = ["refs/tags/"];
 	if (tagPrefix) {
@@ -103,6 +104,12 @@ export function checkTags({ head = "HEAD", baseline = POLICY_BASELINE, tagPrefix
 		try {
 			const info = annotatedTag(ref, name);
 			releaseMetadata(info.commit, name);
+			const previous = targetByName.get(name);
+			if (previous !== undefined && previous !== target) {
+				errors.push(`${name}: stable tag name reused for required commits ${previous} and ${target}`);
+			} else {
+				targetByName.set(name, target);
+			}
 			covered.add(target);
 		} catch (error) { errors.push(error.message); }
 	}

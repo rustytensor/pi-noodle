@@ -182,6 +182,20 @@ test("a dev alias is rejected even alongside a valid stable version on a new com
 	fails(check(r), /Invalid release tag/);
 });
 
+test("a stable tag name cannot cover different required commits across namespaces", (t) => {
+	const r = repo(t);
+	const prefix = "refs/policy/fork-tags/";
+	const args = ["--tag-prefix", prefix];
+	const name = "v1.5.0";
+	const first = addCommit(r.cwd, "1.5.0");
+	git(r.cwd, "update-ref", prefix + name, annotate(r.cwd, first, name));
+	ok(check(r, args)); // Both namespaces identify the same commit.
+	git(r.cwd, "tag", "-d", name);
+	const second = addCommit(r.cwd, "1.5.0");
+	annotate(r.cwd, second, name);
+	fails(check(r, args), /v1\.5\.0: stable tag name reused for required commits/);
+});
+
 test("stable versions in a fork namespace cover real PR commits", (t) => {
 	const r = repo(t);
 	const head = addCommit(r.cwd);

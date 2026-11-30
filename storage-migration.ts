@@ -2,7 +2,7 @@
 /** Offline opt-in relocation. Never imported by the extension's startup path. */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { dirname, join, resolve, relative, isAbsolute } from "node:path";
+import { dirname, join, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { NativeArchiveKeychain } from "./archive-keychain.js";
 import { openEncryptedArchiveDatabase } from "./archive-sqlite.js";
@@ -154,6 +154,12 @@ async function cli(): Promise<void> {
 	const plan = action === "preview" ? await previewStorageMigration(root, scope as StorageScope) : await applyStorageMigration(root, scope as StorageScope, reviewAt < 0 ? "" : review ?? "");
 	console.log(JSON.stringify({ action, root: plan.root, scope: plan.scope, files: plan.files.length, bytes: plan.bytes, targets: plan.targets, review: plan.review, originalsRetained: true }, null, 2));
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+function invokedAsMain(): boolean {
+	if (typeof import.meta.main === "boolean") return import.meta.main;
+	if (!process.argv[1]) return false;
+	try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; }
+	catch { return false; } // Importing this module does not require a real argv[1].
+}
+if (invokedAsMain()) {
 	cli().catch(error => { console.error(error instanceof Error ? error.message : "Migration failed."); process.exitCode = 1; });
 }

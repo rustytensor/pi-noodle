@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 
 type PackageManifest = {
@@ -8,6 +10,7 @@ type PackageManifest = {
 	version: string;
 	files?: string[];
 	main?: string;
+	bin?: Record<string, string>;
 	types?: string;
 	exports?: Record<string, unknown>;
 	pi?: { extensions?: string[] };
@@ -87,6 +90,28 @@ function main(): void {
 
 	// Build explicitly, then inspect payload without npm implicitly running prepack again.
 	runNpm(["run", "build"], 120_000);
+	const bin = manifest.bin?.["pi-noodle-migrate"];
+	assert.ok(bin, "missing migration bin");
+	const entry = join(process.cwd(), bin);
+	const fixture = mkdtempSync(join(tmpdir(), "noodle-bin-"));
+	try {
+		let launcher = entry;
+		if (process.platform !== "win32") {
+			launcher = join(fixture, "pi-noodle-migrate");
+			symlinkSync(entry, launcher);
+		}
+		const options = { cwd: fixture, encoding: "utf8" as const, timeout: 15_000, env: { ...process.env, NODE_OPTIONS: "" } };
+		const invoked = spawnSync(process.execPath, [launcher], options);
+		assert.ifError(invoked.error);
+		assert.equal(invoked.status, 1, "installed bin must report usage for an empty invocation");
+		assert.match(invoked.stderr, /Usage: pi-noodle-migrate preview/);
+
+		const imported = spawnSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(entry).href)})`, "missing-entry.js"], options);
+		assert.ifError(imported.error);
+		assert.equal(imported.status, 0, imported.stderr);
+		assert.equal(imported.stdout, "");
+		assert.equal(imported.stderr, "");
+	} finally { rmSync(fixture, { recursive: true, force: true }); }
 	const [packed] = parsePackJson(runNpm(["pack", "--dry-run", "--json", "--ignore-scripts"], 60_000));
 	assert.equal(packed.name, manifest.name);
 	assert.equal(packed.version, manifest.version);

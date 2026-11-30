@@ -66,7 +66,7 @@ test("multiline drafts survive close/reopen and presentation close does not revo
 	assert.equal(f.bridge.getDraft(), "  first\n    second\n");
 	assert.deepEqual(f.sent, []);
 	f.state.tools = f.state.note = f.state.redirect = true;
-	f.overlay.handleInput("\x1b");
+	f.overlay.handleInput("\x1b"); f.overlay.handleInput("\r");
 	assert.equal(f.closes(), 1);
 	assert.ok(f.state.tools && f.state.note && f.state.redirect);
 	const reopened = fixture(f.bridge);
@@ -414,7 +414,7 @@ test("confirmation preempts picker and owns paste even across external cancellat
 	} finally { f.overlay.dispose(); }
 });
 
-test("Ctrl+C stops only outside review; Escape closes; errors preserve draft and paste never stops", async () => {
+test("Ctrl+C stops only outside review; Escape then Enter closes; errors preserve draft and paste never stops", async () => {
 	const f = fixture(); selectable(f); let stopped = 0;
 	f.view.cancelWork = async () => { stopped++; throw new Error("Stop failed"); };
 	try {
@@ -426,7 +426,7 @@ test("Ctrl+C stops only outside review; Escape closes; errors preserve draft and
 		const review = f.bridge.requestConfirmation("Review", "body"); f.overlay.render(64); f.overlay.handleInput("\x03");
 		assert.equal(await review, false); assert.equal(stopped, 1);
 		f.overlay.handleInput("\x1b[200~\x03\x1b[201~"); assert.equal(stopped, 1);
-		f.overlay.handleInput("\x1b"); assert.equal(f.closes(), 1);
+		f.overlay.handleInput("\x1b"); f.overlay.handleInput("\r"); assert.equal(f.closes(), 1);
 	} finally { f.overlay.dispose(); }
 });
 
@@ -465,7 +465,7 @@ test("80x24 compact UI exposes core shortcuts, contextual controls and at least 
 			component.focused = true;
 			try {
 				const lines = component.render(54); const output = plain(lines);
-				for (const hint of ["F2 Model", "F3 Thinking", "ctrl+c stop", "esc close", "live", "tab controls", "ctrl+o details", "noodle >", "Prompt · Message"]) assert.ok(output.includes(hint), hint);
+				for (const hint of ["F2 Model", "F3 Thinking", "ctrl+c stop", "esc then enter close", "live", "tab controls", "ctrl+o details", "noodle >", "Prompt · Message"]) assert.ok(output.includes(hint), hint);
 				assert.match(output, /pageUp\/pageDown|PgUp\/PgDn/);
 				assert.ok((component as unknown as { viewport: { getStatus(): { startLine: number; endLine: number } } }).viewport.getStatus().endLine
 					- (component as unknown as { viewport: { getStatus(): { startLine: number; endLine: number } } }).viewport.getStatus().startLine >= 3);

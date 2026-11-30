@@ -244,7 +244,14 @@ export class NoodleOverlayBridge {
 }
 
 export class NoodleOverlayComponent implements Component, Focusable {
-	focused = false;
+	private hasFocus = false;
+	private closeArmed = false;
+	get focused(): boolean { return this.hasFocus; }
+	set focused(value: boolean) {
+		this.hasFocus = value;
+		if (!value) this.closeArmed = false;
+	}
+
 	private input: NoodleDraftEditor;
 	private readonly maxHeightProvider: () => number;
 	private focusTarget: OverlayFocusTarget = "input";
@@ -332,6 +339,7 @@ export class NoodleOverlayComponent implements Component, Focusable {
 		const transcriptGeneration = this.bridge.getTranscriptGeneration();
 		if (transcriptGeneration !== this.transcriptGeneration) {
 			this.transcriptGeneration = transcriptGeneration;
+			this.closeArmed = false;
 			this.viewport.reset();
 			this.transcriptCacheWidth = -1;
 			this.dismissPicker();
@@ -345,6 +353,7 @@ export class NoodleOverlayComponent implements Component, Focusable {
 			return;
 		}
 		const previousInput = this.input;
+		this.closeArmed = false;
 		this.threadGeneration = generation;
 		this.input = this.createEditor();
 		this.input.inheritPasteDrain(previousInput);
@@ -356,7 +365,7 @@ export class NoodleOverlayComponent implements Component, Focusable {
 		if (this.disposed) return;
 		this.releaseBridge?.();
 		this.releaseBridge = this.bridge.attach(() => {
-			if (this.bridge.hasPendingConfirmation()) this.dismissPicker();
+			if (this.bridge.hasPendingConfirmation()) { this.closeArmed = false; this.dismissPicker(); }
 			this.tui.requestRender();
 		});
 	}
@@ -380,11 +389,15 @@ export class NoodleOverlayComponent implements Component, Focusable {
 		const hasConfirmation = this.bridge.hasPendingConfirmation();
 		if (hasConfirmation) this.dismissPicker();
 		// The same framing owner drains paste even across picker/confirmation/reset.
-		if (this.input.handlePasteInput(data, hasConfirmation || Boolean(this.pickerState))) {
+		if (this.input.handlePasteInput(data, hasConfirmation || Boolean(this.pickerState), true)) {
+			this.closeArmed = false;
 			if (!hasConfirmation && !this.pickerState) this.focusTarget = "input";
 			return;
 		}
 		if (isKeyRelease(data)) return;
+		const close = this.closeArmed && !hasConfirmation && !this.pickerState && matchesKey(data, "enter");
+		this.closeArmed = false;
+		if (close) { this.dispose(); return; }
 		// Pi's default select.cancel includes Ctrl+C; Noodle reserves it for stop.
 		if (matchesKey(data, "ctrl+c")) {
 			// Review owns input: Ctrl+C cancels review, never approves or stops
@@ -425,7 +438,11 @@ export class NoodleOverlayComponent implements Component, Focusable {
 			this.openPicker(matchesKey(data, "f2") ? "model" : "thinking");
 			return;
 		}
-		if (matchesKey(data, "escape") || kb.matches(data, "tui.select.cancel")) {
+		if (matchesKey(data, "escape")) {
+			this.closeArmed = true;
+			return;
+		}
+		if (kb.matches(data, "tui.select.cancel")) {
 			this.dispose();
 			return;
 		}
@@ -481,7 +498,7 @@ export class NoodleOverlayComponent implements Component, Focusable {
 		const maxHeight = this.maxHeightProvider();
 		const snapshot = this.bridge.snapshot();
 		const hasConfirmation = Boolean(snapshot.pendingConfirmation);
-		if (hasConfirmation) this.dismissPicker();
+		if (hasConfirmation) { this.closeArmed = false; this.dismissPicker(); }
 		if (hasConfirmation || this.pickerState || snapshot.notifications.some((item) => item.type !== "info")) this.intro.finish();
 		this.input.focused = this.focused && !hasConfirmation && !this.pickerState && this.focusTarget === "input";
 		this.renderedRows = this.tui.terminal.rows;
@@ -493,6 +510,7 @@ export class NoodleOverlayComponent implements Component, Focusable {
 			this.stopThinkingAnimation();
 			return [];
 		}
+		if (this.closeArmed && (width < 5 || maxHeight < 5)) return [truncateToWidth("Enter to close", width, "", true)];
 		if (width < 5 || maxHeight < 3) {
 			this.pickerState?.picker?.invalidate();
 			this.intro.finish();
@@ -671,12 +689,13 @@ export class NoodleOverlayComponent implements Component, Focusable {
 	}
 
 	private renderHints(width: number, budget: number, hasNotice: boolean): string[] {
+		if (this.closeArmed) return ["Enter to close · any other key cancels close"];
 		if (budget < 3) return [];
 		const submit = this.keyLabel("tui.input.submit");
 		const newline = this.keyLabel("tui.input.newLine");
-		const core = `${submit} send • ${newline} newline • esc close • ctrl+c stop`;
-		const compact = `${submit} send • ${newline === "shift+enter" ? "⇧enter" : newline} ↵ • esc close • ctrl+c stop`;
-		const first = visibleWidth(core) <= width ? core : visibleWidth(compact) <= width ? compact : "esc close • ctrl+c stop";
+		const core = `${submit} send • ${newline} newline • esc then enter close • ctrl+c stop`;
+		const compact = `${submit} send • ${newline === "shift+enter" ? "⇧enter" : newline} ↵ • esc then enter close • ctrl+c stop`;
+		const first = visibleWidth(core) <= width ? core : visibleWidth(compact) <= width ? compact : "esc then enter close • ctrl+c stop";
 		const tab = this.keyLabel("tui.input.tab");
 		const context = this.expandedDetails ? `alt+↑/↓ history • ctrl+end live • ${tab} controls`
 			: ["tools", "followUp", "steer"].includes(this.focusTarget) ? `${submit}/space toggle • ${tab} next`

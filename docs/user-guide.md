@@ -342,7 +342,7 @@ Long redirects are paged: review every page with Up/Down or PageUp/PageDown befo
 
 ### First-open neon intro
 
-The first `/noodle` open for each main-session ID shows the ASCII wordmark with a **1.8-second cyan/violet/pink chrome sweep**. It is decorative, not a loading screen: startup and queued prompts continue normally, and the editor and permission controls remain usable. Type or paste to dismiss it immediately; your input is preserved. Escape still closes the overlay. Confirmation review and warnings/errors take priority.
+The first `/noodle` open for each main-session ID shows the ASCII wordmark with a **1.8-second cyan/violet/pink chrome sweep**. It is decorative, not a loading screen: startup and queued prompts continue normally, and the editor and permission controls remain usable. Type or paste to dismiss it immediately; your input is preserved. Escape, then Enter closes the overlay. Confirmation review and warnings/errors take priority.
 
 Reopening Noodle, side `/new`, tree navigation, and returning to a previously opened main session do not replay it. The once-per-session memory lives in the loaded extension; restarting Pi or `/reload` resets it. Small terminals use a compact wordmark or skip the intro entirely. Light themes and 256-color terminals are supported; there is no flashing or terminal blinking.
 
@@ -366,7 +366,7 @@ Version **1.11.0** separates close from stop, adds in-window settings pickers an
 | Ctrl+O | Expand/collapse model, main-context delta, and access details |
 | Ctrl+L | Dismiss notices |
 | Ctrl+C | Request stopping Noodle work and clear waiting inputs; reviews/pickers retain their own cancellation behavior |
-| Escape | Close without stopping work; inside a picker/review, cancel it instead |
+| Escape, then Enter | Close without stopping work. Escape alone arms close; a second Escape re-arms it. Inside a picker or review, Escape cancels it instead. |
 
 The compact header keeps activity, the side model and named permission states easy to scan. Verbose main focus, setting scopes and full diagnostics live behind Ctrl+O. Informational notices are summarized in the compact view; warnings/errors remain prominent and Ctrl+L dismisses notices. Waiting counts exclude the active request.
 

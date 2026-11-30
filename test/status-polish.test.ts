@@ -193,7 +193,7 @@ test("truthful /noodle queue and processing feedback", async (t) => {
 				assert.equal(h.bridge.hasPendingConfirmation(), true);
 				h.overlay.handleInput("\x1b"); // Pending review Escape cancels it, not access.
 				assert.equal(await confirmation, false);
-				h.overlay.handleInput("\x1b"); await opening;
+				h.overlay.handleInput("\x1b"); h.overlay.handleInput("\r"); await opening;
 				assert.equal(view.isToolAccessEnabled(), true);
 				assert.equal(view.isFollowUpToMainEnabled(), true); assert.equal(view.isSteerToMainEnabled(), true);
 				assert.equal(runtime.disposed, false);

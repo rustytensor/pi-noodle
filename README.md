@@ -18,7 +18,7 @@ pi-noodle: your Pi agent's inner voice and memory.
 pi install npm:pi-noodle
 ```
 
-<p><strong>Current version:</strong> 1.15.42</p>
+<p><strong>Current version:</strong> 1.15.43</p>
 
 [Editable SVG logo](docs/assets/noodle-logo-editable.svg) · [Releases](https://github.com/rustytensor/pi-noodle/releases) · [Issues](https://github.com/rustytensor/pi-noodle/issues)
 
@@ -114,7 +114,7 @@ The editor manages **curated notes**, not captured conversations or the separate
 
 Use the main model or choose another physical model with **F2**; adjust thinking with **F3**. Enable repository tools only when wanted. **Note main** sends a quiet follow-up when enabled; **Redirect** requires review for every send.
 
-**Close is not stop.** Assigned work and enabled grants can continue after closing the panel. `/noodle status`, `/noodle stop` and `/noodle access off` keep control available without reopening it. Restart/reload ends background work; this is not a daemon.
+**Close is not stop.** Press Escape, then Enter to close the panel without sending the draft. Assigned work and enabled grants can continue after closing the panel. `/noodle status`, `/noodle stop` and `/noodle access off` keep control available without reopening it. Restart/reload ends background work; this is not a daemon.
 
 [Side-chat controls](docs/user-guide.md#overlay-controls) · [Model selection](docs/user-guide.md#model-and-thinking-resolution) · [Overlay preview](docs/assets/noodle-overlay.svg)
 

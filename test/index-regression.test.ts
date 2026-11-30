@@ -331,7 +331,7 @@ try {
 		const opened = h.command("noodle"); await until(() => h.runtimes.length === 1);
 		const view = h.overlay.view, refresh = deferred(); h.setRefresh(() => refresh.promise);
 		const choosing = view.configureModel("test/project");
-		h.overlay.handleInput("\x1b"); await opened;
+		h.overlay.handleInput("\x1b"); h.overlay.handleInput("\r"); await opened;
 		const reopened = h.command("noodle"); refresh.resolve(); await choosing;
 		assert.equal(fs.existsSync(getNoodleConfigPath(h.ctx.cwd, "project")), false, "closed picker choice never persists after reopen");
 		await view.configureThinking("high");

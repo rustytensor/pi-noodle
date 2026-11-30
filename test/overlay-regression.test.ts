@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
-	CURSOR_MARKER, KeybindingsManager, TUI_KEYBINDINGS, TuiAltScreen, TuiMainScreen,
+	CURSOR_MARKER, KeybindingsManager, TUI_KEYBINDINGS, StdinBuffer, TuiAltScreen, TuiMainScreen,
 	getKeybindings, setKeybindings, stripTerminalSequences, visibleWidth,
 	type Terminal, type TUI,
 } from "@earendil-works/pi-tui";
@@ -119,6 +119,56 @@ test("resize, replacement, and invalidation cannot reuse stale approval", async 
 	f.overlay.dispose();
 });
 
+test("delayed paste after a standalone Escape cannot close, submit, or approve", { timeout: 4000 }, async () => {
+	const f = fixture(), buffer = new StdinBuffer();
+	let onEscape: (() => void) | undefined;
+	const delayedEscape = () => new Promise<void>(resolve => { onEscape = resolve; buffer.process("\x1b"); });
+	buffer.on("data", data => {
+		f.overlay.handleInput(data);
+		if (data === "\x1b") onEscape?.();
+	});
+	buffer.on("paste", data => f.overlay.handleInput("\x1b[200~" + data + "\x1b[201~"));
+	try {
+		await delayedEscape(); // Wait for Pi to deliver Escape separately from the opener.
+		assert.equal(f.closes(), 0, "standalone Escape must not close");
+		buffer.process("[200~hello\rworld\x1b[201~");
+		assert.equal(f.bridge.getDraft(), "hello\nworld");
+		assert.deepEqual(f.sent, []);
+		await delayedEscape();
+		const review = f.bridge.requestConfirmation("Review", "fixture");
+		f.overlay.render(80);
+		buffer.process("[200~y\r\t\x1b[201~");
+		assert.ok(f.bridge.hasPendingConfirmation(), "pasted Y must not approve the new review");
+		assert.equal(f.state.tools, false);
+		buffer.process("n"); assert.equal(await review, false);
+		f.overlay.handleInput("\x1b");
+		f.overlay.handleInput("\x1b");
+		assert.equal(f.closes(), 0);
+		assert.match(plain(f.overlay.render(80)), /Enter to close/i);
+		f.overlay.handleInput("\r");
+		assert.equal(f.closes(), 1);
+		assert.deepEqual(f.sent, []);
+	} finally { buffer.destroy(); f.overlay.dispose(); }
+});
+
+test("ordinary typing, a focus change or a review invalidates the old close gesture", async () => {
+	const f = fixture();
+	try {
+		f.overlay.handleInput("\x1b"); f.overlay.handleInput("a"); f.overlay.handleInput("\r");
+		assert.deepEqual(f.sent, ["a"]); assert.equal(f.closes(), 0);
+		f.overlay.handleInput("b"); f.overlay.handleInput("\x1b");
+		f.overlay.focused = false; f.overlay.focused = true;
+		f.overlay.handleInput("\r");
+		assert.deepEqual(f.sent, ["a", "b"]); assert.equal(f.closes(), 0);
+		f.overlay.handleInput("\x1b");
+		const review = f.bridge.requestConfirmation("Review", "fixture");
+		f.overlay.handleInput("\x1b"); assert.equal(await review, false);
+		f.overlay.handleInput("[200~ignore\ry\t\x1b[201~");
+		assert.equal(f.bridge.getDraft(), ""); assert.equal(f.closes(), 0);
+		assert.deepEqual(f.sent, ["a", "b"]);
+	} finally { f.overlay.dispose(); }
+});
+
 test("confirmation swallows ordinary input and Escape cancels without closing", async () => {
 	const f = fixture();
 	f.overlay.handleInput("draft");
@@ -132,6 +182,8 @@ test("confirmation swallows ordinary input and Escape cancels without closing", 
 	assert.equal(f.closes(), 0);
 	assert.ok(plain(f.overlay.render(80)).includes("draft"));
 	f.overlay.handleInput("\x1b");
+	assert.equal(f.closes(), 0);
+	f.overlay.handleInput("\r");
 	assert.equal(f.closes(), 1);
 });
 
@@ -312,6 +364,8 @@ for (const Renderer of [TuiMainScreen, TuiAltScreen]) {
 			host.renderNow(true);
 			assertBounds(component.render(20), 20, 6);
 			terminal.input?.("\x1b");
+			assert.equal(host.hasOverlay(), true);
+			terminal.input?.("\r");
 			assert.deepEqual(baseInputs, []);
 			assert.equal(host.hasOverlay(), false);
 		} finally {

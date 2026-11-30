@@ -380,7 +380,7 @@ test("ordinary index close preserves all three grants and reusable side owner, u
 		const h = f.mount(); await h.start();
 		const { opened, component, runtime } = await open(f, h), view = viewOf(component);
 		view.toggleToolAccess(); view.toggleFollowUpToMain(); view.toggleSteerToMain();
-		component.handleInput("\x1b"); await opened; await until(() => f.activeDialog === undefined);
+		component.handleInput("\x1b"); component.handleInput("\r"); await opened; await until(() => f.activeDialog === undefined);
 		assert.equal(runtime.disposed, false); assert.equal(runtime.access.at(-1), true);
 		assert.equal(view.isToolAccessEnabled(), true); assert.equal(view.isFollowUpToMainEnabled(), true); assert.equal(view.isSteerToMainEnabled(), true);
 		assert.equal(await runtime.options.confirmSteerToMain("background must not ask invisibly"), false);

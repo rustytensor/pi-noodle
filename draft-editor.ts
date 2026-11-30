@@ -106,9 +106,9 @@ export class NoodleDraftEditor implements Focusable {
 	 * entire packet was consumed as paste framing/content, never as keys.
 	 * Discard is sticky through the paste, even if confirmation later closes.
 	 */
-	handlePasteInput(data: string, discard = false): boolean {
+	handlePasteInput(data: string, discard = false, retainEscape = false): boolean {
 		if (this.disposed || !data) return false;
-		// Only a consumed terminator suffix can leave a one-byte startTail.
+		// A terminator suffix or the overlay’s Escape gesture can leave a one-byte prefix.
 		// Drop that old Escape, not the fresh packet, if it cannot continue it.
 		if (this.startTail === "\x1b" && !data.startsWith("[")) this.resetPaste();
 		if (!this.inPaste) {
@@ -116,8 +116,12 @@ export class NoodleDraftEditor implements Focusable {
 			const packet = this.startTail + data;
 			const start = packet.indexOf(PASTE_START);
 			const tail = delimiterTail(packet, PASTE_START);
-			// A lone Escape remains an ordinary close/cancel key outside paste.
-			if (start < 0 && !pendingStart && tail <= 1) return false;
+			// Deliver the Escape action now, but let an overlay that remains mounted
+			// recognize the rest of a delayed paste opener in later packets.
+			if (start < 0 && !pendingStart && tail <= 1) {
+				if (retainEscape && data === "\x1b") { this.startTail = data; this.pasteDiscard = discard; }
+				return false;
+			}
 			this.pasteDiscard ||= discard;
 			this.startTail = "";
 			if (start < 0) {

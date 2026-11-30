@@ -517,8 +517,10 @@ async function testOverlayFocusAndEscRouting(): Promise<void> {
 
 	terminal.emit("\x1b");
 	await flushTicks();
-
-	assert.equal(closed, true, "ESC should close the overlay");
+	assert.equal(closed, false, "Escape alone keeps the overlay mounted");
+	terminal.emit("\r");
+	await flushTicks();
+	assert.equal(closed, true, "Escape then Enter should close the overlay");
 	assert.deepEqual(base.inputs, [], "ESC must not propagate into the underlying focused component");
 
 	tui.stop();
@@ -3032,6 +3034,7 @@ async function testNoodleAccessControlsPreservedOnOverlayCloseAndResetOnNewSessi
 
 			const closedOverlay = capturedOverlay;
 			capturedOverlay.handleInput("\x1b");
+			capturedOverlay.handleInput("\r");
 			await waitForAsyncWork();
 			assert.equal(firstRuntime.toolAccessEnabled, true, "ordinary close should preserve repo tools for the current side owner");
 			assert.equal(firstRuntime.disposed, false, "ordinary close must not retire the side task owner");
@@ -3820,7 +3823,7 @@ async function testOverlayConfirmationRenderingAndKeys(): Promise<void> {
 	assert.equal(closed, false, "Esc during confirmation must not close the overlay");
 	assert.equal(bridge.hasPendingConfirmation(), false);
 
-	// After resolution, the input is restored and Esc closes the overlay again.
+	// After resolution, the input is restored and the normal close gesture is available again.
 	lines = overlay.render(80);
 	assert.equal(cursorMarkerPresent(lines), true, "input cursor must return after the confirmation resolves");
 
@@ -3837,10 +3840,11 @@ async function testOverlayConfirmationRenderingAndKeys(): Promise<void> {
 		assert.equal(await promise, expected, `key '${key}' should resolve the confirmation to ${expected}`);
 	}
 
-	// Finally, make sure Esc still closes the overlay after the confirmation
-	// is gone.
+	// Closing presentation is a separate gesture after review ends.
 	overlay.handleInput("\x1b");
-	assert.equal(closed, true, "Esc must close the overlay once no confirmation is pending");
+	assert.equal(closed, false);
+	overlay.handleInput("\r");
+	assert.equal(closed, true);
 }
 
 async function testOverlayShortHeightKeepsConfirmationVisible(): Promise<void> {

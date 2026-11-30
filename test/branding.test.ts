@@ -145,7 +145,8 @@ test("paste skips decoration without executing pasted shortcuts or submitting", 
 		assert.equal(f.bridge.getDraft(), "hello\n  world");
 		assert.equal(f.toggled(), 0); assert.deepEqual(f.sent, []);
 		assert.doesNotMatch(plain(f.overlay.render(80)), /your agent's inner voice/);
-		f.overlay.handleInput("\x1b"); assert.equal(f.closed(), 1);
+		f.overlay.handleInput("\x1b"); assert.equal(f.closed(), 0);
+		f.overlay.handleInput("\r"); assert.equal(f.closed(), 1);
 		assert.deepEqual(f.overlay.render(80), []);
 	} finally { f.dispose(); }
 });

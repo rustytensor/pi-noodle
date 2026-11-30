@@ -54,6 +54,34 @@ for (const field of ["label", "note"] as const) test(`empty ${field} is refused 
 	const h = harness(); let runs = 0;
 	await assert.rejects(h.start({ [field]: " \n " }, async r => { runs++; return result(r.id); }), { message: `Watcher ${field} must not be empty.` }); assert.equal(runs, 0);
 });
+test("cancelling during setup leaves the same terminal record before and after restore", async () => {
+	const h = harness(), first = deferred<CheckResult>();
+	const launch = h.start({}, () => first.promise);
+	const setting = h.service.list()[0]!;
+	assert.equal(setting.state, "setting");
+	assert.equal(h.service.cancel(setting.id), true);
+	const expected = [{ ...setting, state: "cancelled", finishedAt: h.clock.now(), detail: "Cancelled; already-started effects cannot be undone." }];
+	first.resolve(result(setting.id, 0));
+	await assert.rejects(launch, /Watcher setup was cancelled/);
+	assert.deepEqual(h.service.list(), expected);
+	assert.deepEqual(h.saved.at(-1), expected);
+	const resumed = harness();
+	resumed.service.restore(h.saved.at(-1)!, setting.sessionId, new Set());
+	assert.deepEqual(resumed.service.list(), expected);
+	for (const host of [h, resumed]) {
+		assert.equal(host.clock.timers.size, 0);
+		assert.deepEqual(host.checked, []);
+		assert.deepEqual(host.messages, []);
+	}
+});
+test("failed and refused setup leave no watcher in memory or storage", async () => {
+	const h = harness();
+	await assert.rejects(h.start({}, async () => { throw new Error("synthetic failure"); }), /synthetic failure/);
+	assert.deepEqual(h.service.list(), []);
+	await assert.rejects(h.start({}, async r => result(r.id, 1, { kind: "refused", detail: "synthetic refusal" })), /Watcher refused: synthetic refusal/);
+	assert.deepEqual(h.service.list(), []);
+	assert.deepEqual(h.saved, []);
+});
 test("cancel clears both timers and no notification occurs", async () => {
 	const h = harness(), set = await h.start(); assert.equal(h.service.cancel(set.id), true); assert.equal(h.clock.timers.size, 0);
 	await h.clock.advance(300_000); assert.equal(h.checked.length, 0); assert.equal(h.messages.length, 0); assert.equal(h.service.cancel(set.id), true);

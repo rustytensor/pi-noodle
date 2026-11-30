@@ -101,7 +101,8 @@ export class WatcherService {
 			return structuredClone(record);
 		} catch (error) {
 			this.clearJob(record.id);
-			this.records = this.records.filter(r => r !== record); this.host.changed();
+			if (record.state !== "cancelled") this.records = this.records.filter(r => r !== record);
+			this.host.changed();
 			throw error;
 		}
 	}

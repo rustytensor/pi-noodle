@@ -179,6 +179,21 @@ encryptedTest("encrypted policy probes do not open DB/native credentials/prompt;
 	assert.equal(fs.existsSync(join(f.files.rootPath, "archive.sqlite")), false);
 });
 
+encryptedTest("initial trust denial during migration or rollback revokes the existing lease", async t => {
+	const f = fixture(t), state = await f.encrypted(), vault = f.vault();
+	for (const [control, isProjectTrusted] of [
+		["off", () => false],
+		["recover --rollback", () => { throw new Error("trust unavailable"); }],
+	] as const) {
+		await vault.command("unlock", f.ctx);
+		assert.equal(vault.available(f.ctx), true);
+		const denied = { ...f.ctx, isProjectTrusted };
+		assert.equal(await vault.command(`encryption ${control} ${CONFIRM}`, denied), "Archive must be enabled in a trusted project.");
+		assert.deepEqual(f.files.read(), state);
+		assert.equal(vault.available(f.ctx), false, `${control} retained the lease`);
+	}
+});
+
 encryptedTest("unlock authenticates DB; execute accepts side context but stale stores and async actions cannot escape", async t => {
 	const f = fixture(t); await f.encrypted(); const vault = f.vault(); await vault.start(f.ctx);
 	assert.match((await vault.command("unlock", f.ctx))!, /unlocked \(session\)/);

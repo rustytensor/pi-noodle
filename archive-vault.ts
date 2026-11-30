@@ -681,7 +681,7 @@ export class ArchiveVault {
 		catch { fail("Archive safety notice unavailable; no storage changes were started."); }
 	}
 	async #migrate(ctx: ArchiveVaultContext, encrypt: boolean): Promise<string> {
-		if (!this.#allowed(ctx)) fail("Archive must be enabled in a trusted project.");
+		if (!this.#allowed(ctx)) { this.pause(); fail("Archive must be enabled in a trusted project."); }
 		this.#assertSafe();
 		const state = this.#observe();
 		if (state?.phase === "transition") fail("Transition pending; explicit rollback recovery required.");
@@ -832,7 +832,7 @@ export class ArchiveVault {
 	}
 
 	async #recover(ctx: ArchiveVaultContext): Promise<string> {
-		if (!this.#allowed(ctx)) fail("Archive must be enabled in a trusted project.");
+		if (!this.#allowed(ctx)) { this.pause(); fail("Archive must be enabled in a trusted project."); }
 		this.#assertSafe();
 		const state = this.#observe();
 		if (state?.phase !== "transition") fail("No pending archive transition to roll back.");

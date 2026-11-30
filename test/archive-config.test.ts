@@ -36,7 +36,7 @@ function fixture(t: TestContext) {
 }
 
 // Fault injection is deterministic under root too, and affects only temporary fixture operations.
-function withFsFault<K extends "readSync" | "writeFileSync" | "renameSync" | "fsyncSync" | "openSync" | "lstatSync" | "fstatSync">(
+function withFsFault<K extends "unlinkSync" | "readSync" | "writeFileSync" | "renameSync" | "fsyncSync" | "openSync" | "lstatSync" | "fstatSync">(
 	key: K, replacement: typeof fs[K], run: () => void,
 ): void {
 	const original = fs[key];
@@ -766,7 +766,7 @@ test("lock cleanup never unlinks a replacement lock owned by another writer", (t
 	withFsFault("renameSync", ((from, to) => {
 		originalRename(from, to);
 		if (to === f.path("global")) originalRename(replacement, lock);
-	}) as typeof fs.renameSync, () => f.save("global", { enabled: true }));
+	}) as typeof fs.renameSync, () => assert.throws(() => f.save("global", { enabled: true }), /settings change may already be in effect/));
 	assert.deepEqual(f.read("global"), { archive: { enabled: true } });
 	assert.equal(fs.readFileSync(lock, "utf8"), "new owner");
 });
@@ -791,6 +791,26 @@ test("a lock unlinked during lstat is retried by exclusive acquisition without s
 	assert.equal(disappeared, true); assert.equal(attempts, 2);
 	assert.deepEqual(f.read("global"), { archive: { enabled: false, capture: false }, preserved: true });
 	assert.equal(fs.existsSync(lock), false);
+});
+
+test("clear reports an uncertain release without replay after publication", t => {
+	const f = fixture(t);
+	f.put("project", { archive: { capture: false }, preserved: true });
+	const target = f.path("project"), lock = `${target}.archive.lock`;
+	const rename = fs.renameSync, unlink = fs.unlinkSync;
+	let publications = 0, releases = 0;
+	withFsFault("renameSync", (from, to) => {
+		rename(from, to);
+		if (to === target) publications++;
+	}, () => withFsFault("unlinkSync", path => {
+		if (path !== lock) return unlink(path);
+		releases++;
+		throw new Error(`fixture-only detail: ${lock}`);
+	}, () => assert.throws(() => f.clear("project"), { message: "Cannot confirm release of the project archive settings lock. The settings change may already be in effect. Inspect settings and lock state before another update." })));
+	assert.equal(publications, 1);
+	assert.equal(releases, 1);
+	assert.deepEqual(f.read("project"), { preserved: true });
+	assert.ok(fs.existsSync(lock));
 });
 
 test("lock acquisition I/O failure cannot overwrite settings", (t) => {

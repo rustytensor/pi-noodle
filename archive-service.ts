@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { archiveConfigPath, clearArchivePolicy, resolveArchivePolicy, saveArchivePolicy } from "./archive-config.js";
+import { ArchiveSettingsReleaseError, archiveConfigPath, clearArchivePolicy, resolveArchivePolicy, saveArchivePolicy } from "./archive-config.js";
 import { ArchiveStore } from "./archive-store.js";
 import { ArchiveVault, type ArchiveVaultOptions } from "./archive-vault.js";
 import { promptArchiveSecret } from "./archive-secret-input.js";
@@ -315,8 +315,13 @@ export class SharedArchiveService {
 			if (sensitive && (tokens.length !== 1 || tokens[0] !== "--confirm-sensitive")) throw new Error(ARCHIVE_WARNING);
 			if (!sensitive && tokens.length) throw new Error(HELP);
 			if (sensitive) { this.notice(ctx, ARCHIVE_WARNING, "warning"); this.announced = true; }
-			if (action === "clear") clearArchivePolicy(ctx.cwd, this.agentDir, scope);
-			else saveArchivePolicy(ctx.cwd, this.agentDir, scope, { [action === "capture" ? "capture" : action === "model-access" ? "modelAccess" : action === "model-search" ? "modelWideSearch" : "enabled"]: value === "on" });
+			try {
+				if (action === "clear") clearArchivePolicy(ctx.cwd, this.agentDir, scope);
+				else saveArchivePolicy(ctx.cwd, this.agentDir, scope, { [action === "capture" ? "capture" : action === "model-access" ? "modelAccess" : action === "model-search" ? "modelWideSearch" : "enabled"]: value === "on" });
+			} catch (error) {
+				if (error instanceof ArchiveSettingsReleaseError) this.invalidate();
+				throw error;
+			}
 			this.invalidate();
 			return `${scope} archive settings updated.\n${this.status(ctx)}`;
 		}

@@ -21,6 +21,8 @@ const noFollow = constants.O_NOFOLLOW ?? 0;
 // readers and races during the locked read still fail closed.
 class ArchiveSettingsReadRace extends Error {}
 
+export class ArchiveSettingsReleaseError extends Error {}
+
 /** Caller-spelled settings path, without I/O. Access canonicalizes only the chosen root. */
 export function archiveConfigPath(cwd: string, agentDir: string, scope: Scope): string {
 	if (scope !== "global" && scope !== "project") throw new Error("Invalid archive settings scope.");
@@ -202,6 +204,7 @@ function readConfig(path: string): Config | undefined {
 }
 
 function changeConfig(cwd: string, agentDir: string, scope: Scope, change: (config: Config) => boolean): void {
+	let updateFinished = false;
 	try {
 		const path = settingsPath(cwd, agentDir, scope);
 		// Avoid creating directories/lock files for absent clears or already-applied changes.
@@ -217,8 +220,10 @@ function changeConfig(cwd: string, agentDir: string, scope: Scope, change: (conf
 		withLock(path, () => {
 			const config = readConfig(path) ?? {};
 			if (change(config)) writeConfig(path, config);
+			updateFinished = true;
 		});
 	} catch {
+		if (updateFinished) throw new ArchiveSettingsReleaseError(`Cannot confirm release of the ${scope} archive settings lock. The settings change may already be in effect. Inspect settings and lock state before another update.`);
 		throw new Error(`Cannot update ${scope} archive settings.`);
 	}
 }
@@ -246,16 +251,21 @@ function withLock(path: string, run: () => void): void {
 		}
 	}
 	let owned: ReturnType<typeof fstatSync> | undefined;
+	let completed = false;
 	try {
 		owned = fstatSync(fd);
 		if (!owned.isFile() || owned.nlink !== 1) throw new Error("Unsafe archive settings lock.");
 		run();
+		completed = true;
 	} finally {
-		try { closeSync(fd); } catch { /* Cleanup must not mask the primary failure. */ }
+		let releaseFailed = false;
+		try { closeSync(fd); } catch { releaseFailed = true; }
 		try {
 			const current = lstatSync(lock);
-			if (owned && current.dev === owned.dev && current.ino === owned.ino && current.isFile() && !current.isSymbolicLink()) unlinkSync(lock);
-		} catch { /* Failed cleanup can leave a lock; bounded waits still fail closed. */ }
+			if (owned && current.dev === owned.dev && current.ino === owned.ino && current.isFile() && !current.isSymbolicLink() && current.nlink === 1) unlinkSync(lock);
+			else releaseFailed = true;
+		} catch { releaseFailed = true; }
+		if (completed && releaseFailed) throw new Error("Archive settings lock release not confirmed.");
 	}
 }
 

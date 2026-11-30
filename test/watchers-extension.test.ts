@@ -108,6 +108,18 @@ test("busy wake-up requests followUp once and is delivered only after existing w
 test("local status and cancellation work without a tool call or side boot", async () => {
 	const h = harness(); try { await h.emit("session_start"); await h.set(); const r = h.controller.service.list()[0]!; await h.controller.command("status",h.ctx); assert.match(h.notices.at(-1)!,/waited 0s · ends/); await h.controller.command(`cancel ${r.id}`,h.ctx); await h.clock.advance(120_000); assert.equal(h.repeats.length,0); assert.equal(h.launches.length,1); } finally { await h.shutdown(); }
 });
+test("re-enabling watchers does not revive a prepared list tool", async () => {
+	const h = harness(); try {
+		await h.emit("session_start");
+		const name = "noodle_watcher_list", prepared = h.tools.get(name);
+		await h.controller.command("off", h.ctx);
+		assert.equal(h.tools.get(name).exposure, "hidden");
+		await h.controller.command("on", h.ctx);
+		await assert.rejects(prepared.execute("old", {}, undefined, undefined, h.ctx), /permission expired/);
+		const fresh = await h.tools.get(name).execute("fresh", {}, undefined, undefined, h.ctx);
+		assert.deepEqual(fresh.details, []);
+	} finally { await h.shutdown(); }
+});
 test("prepared tool refuses execution after trust denial", async () => {
 	const h = harness(); try { await h.emit("session_start"); const prepared = h.tools.get("noodle_watcher_set"); h.trusted(false); await assert.rejects(prepared.execute("fixture",request,undefined,undefined,h.ctx),/permission expired/); assert.equal(h.launches.length,0); } finally { await h.shutdown(); }
 });

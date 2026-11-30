@@ -18,9 +18,14 @@ export function createWatcherExtension(pi: ExtensionAPI, agentDir: string, optio
 	let ctx: ExtensionContext | undefined, active = false, generation = 0, signature = "";
 	const launches = new Map<string, { command: string; timeout: number; observed: boolean; unchanged: boolean }>();
 	const trusted = () => { try { return ctx?.isProjectTrusted() === true; } catch { return false; } };
+	let observedPolicy: string | undefined;
 	const policy = (): WatcherPolicy => {
-		try { return active && ctx ? resolveWatcherPolicy(ctx.cwd, agentDir, trusted()).policy : { ...WATCHER_DEFAULTS }; }
-		catch { return { ...WATCHER_DEFAULTS }; } // Retired/throwing contexts are denial.
+		let current: WatcherPolicy = { ...WATCHER_DEFAULTS };
+		try { if (active && ctx) current = resolveWatcherPolicy(ctx.cwd, agentDir, trusted()).policy; }
+		catch { /* Retired/throwing contexts are denial. */ }
+		const key = JSON.stringify(current);
+		if (key !== observedPolicy) { observedPolicy = key; generation++; }
+		return current;
 	};
 	const available = () => { try { return active && !!ctx && options.available(); } catch { return false; } };
 	const feedback = (text: string, level: "info" | "warning" = "info") => {
@@ -54,9 +59,9 @@ export function createWatcherExtension(pi: ExtensionAPI, agentDir: string, optio
 	const install = () => {
 		const p = policy(), key = `${generation}:${JSON.stringify(p)}`;
 		if (key === signature) return; signature = key;
-		const installed = generation, installedPolicy = JSON.stringify(p), installedManager = ctx?.sessionManager, installedCwd = ctx?.cwd;
+		const installed = generation, installedManager = ctx?.sessionManager, installedCwd = ctx?.cwd;
 		const check = (context: ExtensionContext, signal?: AbortSignal) => {
-			if (!active || !ctx || installed !== generation || installedManager !== context.sessionManager || installedCwd !== context.cwd || ctx.sessionManager.getSessionId() !== context.sessionManager.getSessionId() || !policy().enabled || JSON.stringify(policy()) !== installedPolicy || signal?.aborted || context.signal?.aborted) throw new Error("Watcher tool permission expired, is disabled, or was cancelled; use a fresh tool definition.");
+			if (!active || !ctx || installedManager !== context.sessionManager || installedCwd !== context.cwd || ctx.sessionManager.getSessionId() !== context.sessionManager.getSessionId() || !policy().enabled || installed !== generation || signal?.aborted || context.signal?.aborted) throw new Error("Watcher tool permission expired, is disabled, or was cancelled; use a fresh tool definition.");
 		};
 		pi.registerTool({
 			name: "noodle_watcher_set", label: "Set watcher", description: WATCHER_SET_DESCRIPTION,

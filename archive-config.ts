@@ -56,8 +56,9 @@ export function resolveArchivePolicy(cwd: string, agentDir: string, trusted = tr
 export function saveArchivePolicy(cwd: string, agentDir: string, scope: Scope, patch: Partial<ArchivePolicy>): void {
 	const parsed = parsePatch(patch);
 	changeConfig(cwd, agentDir, scope, (config) => {
-		if (!Object.keys(parsed).length) return false;
-		config.archive = { ...(config.archive as Config | undefined), ...parsed };
+		const archive = (config.archive as Config | undefined) ?? {};
+		if (Object.entries(parsed).every(([field, value]) => Object.hasOwn(archive, field) && archive[field] === value)) return false;
+		config.archive = { ...archive, ...parsed };
 		return true;
 	});
 }

@@ -63,6 +63,33 @@ test("defaults and reads never create settings, agent directories or archive sto
 	assert.throws(() => archiveConfigPath(f.cwd, f.agentDir, "invalid" as Scope));
 });
 
+test("matching explicit archive fields skip the writer lock and preserve the original bytes", (t) => {
+	const f = fixture(t);
+	const text = '{ "archive": { "capture": true, "modelAccess": false }, "other": 1 }';
+	f.write("project", text);
+	const path = f.path("project");
+	fs.mkdirSync(`${path}.archive.lock`); // Any lock acquisition attempt would fail immediately.
+	f.save("project", { modelAccess: false, capture: true });
+	assert.equal(fs.readFileSync(path, "utf8"), text);
+});
+
+test("a matching patch field does not suppress an absent override equal to the default", (t) => {
+	const f = fixture(t);
+	f.put("project", { archive: { modelAccess: false } });
+	f.save("project", { modelAccess: false, capture: true });
+	assert.deepEqual(f.read("project"), { archive: { modelAccess: false, capture: true } });
+	f.save("global", { capture: false });
+	assert.equal(f.policy().policy.capture, true);
+});
+
+test("a matching archive field does not mask another malformed control", (t) => {
+	const f = fixture(t);
+	const text = '{"archive":{"capture":true,"enabled":"invalid"}}';
+	f.write("project", text);
+	assert.throws(() => f.save("project", { capture: true }), /Cannot update project archive settings/);
+	assert.equal(fs.readFileSync(f.path("project"), "utf8"), text);
+});
+
 test("archive settings neither read nor overwrite legacy shared memory/model settings or their locks", (t) => {
 	const f = fixture(t);
 	const legacy = [join(f.agentDir, "extensions", "pi-jarvis.json"), join(f.cwd, ".pi", "jarvis.json")];

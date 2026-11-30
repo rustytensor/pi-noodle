@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.46] - 2026-11-30
+
+### Fixed
+- Reject invalid UTF-8 in shared settings rather than silently decoding it as replacement characters. Memory pauses and memory/model/thinking updates preserve the original file until it is repaired.
+
 ## [1.15.45] - 2026-11-30
 
 ### Fixed

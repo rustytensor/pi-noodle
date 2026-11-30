@@ -2,6 +2,7 @@ import {
 	closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
 	readSync, realpathSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
+import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import type { MemoryPolicy } from "./memory-types.js";
@@ -201,6 +202,7 @@ function readConfig(path: string): Config | undefined {
 			length += count;
 		}
 		if (length !== opened.size) throw new Error("Memory settings changed while reading.");
+		if (!isUtf8(bytes.subarray(0, length))) throw new Error("Invalid memory settings encoding.");
 		text = bytes.toString("utf8", 0, length);
 	} finally { closeSync(fd); }
 	let config: unknown;

@@ -10,6 +10,8 @@ import {
 	saveNoodleModelSelectionSetting, saveNoodleThinkingSelectionSetting,
 } from "../noodle-config.js";
 
+import { clearMemoryPolicy, resolveMemoryPolicy, saveMemoryPolicy } from "../memory-config.js";
+
 // Deterministic fault injection works even when tests run as root. Never touches host config.
 function withFsFault<K extends "readFileSync" | "writeFileSync" | "renameSync" | "fsyncSync" | "openSync" | "rmSync">(
 	key: K, replacement: typeof fs[K], run: () => void,
@@ -167,6 +169,23 @@ export async function runConfigRegressionTests(): Promise<void> {
 					assert.deepEqual(fs.readdirSync(dirname(path)), [scope === "project" ? "jarvis.json" : "pi-jarvis.json"], "refusal must not leave temporary files");
 				}
 			}
+
+			// Replacement characters are valid text; an invalid input byte must not be decoded as one.
+			const badEncoding = Buffer.concat([Buffer.from('{"memory":{"capture":false},"extra":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+			fs.writeFileSync(path, badEncoding);
+			const policy = resolveMemoryPolicy(cwd, agentDir);
+			assert.equal(policy.policy.enabled, false, "invalid encoding must pause memory");
+			assert.ok(policy.errors.includes(`Cannot read ${scope} memory settings; memory is disabled.`));
+			for (const { run } of settingActions) assert.throws(run, MalformedNoodleConfigError);
+			assert.throws(() => loadNoodleModelSelectionSetting(cwd, scope, agentDir), MalformedNoodleConfigError);
+			assert.throws(() => loadNoodleThinkingSelectionSetting(cwd, scope, agentDir), MalformedNoodleConfigError);
+			assert.throws(() => saveMemoryPolicy(cwd, agentDir, scope, { enabled: true }), /Cannot update/);
+			assert.throws(() => clearMemoryPolicy(cwd, agentDir, scope), /Cannot update/);
+			assert.deepEqual(fs.readFileSync(path), badEncoding);
+			fs.writeFileSync(path, '{"extra":"�"}');
+			assert.deepEqual(resolveMemoryPolicy(cwd, agentDir).errors, []);
+			saveNoodleThinkingSelectionSetting(cwd, scope, { mode: "auto" }, agentDir);
+			assert.equal(JSON.parse(fs.readFileSync(path, "utf8")).extra, "�");
 
 			// Repairing/clearing an owned field in a valid object must retain all other settings.
 			const malformedFields = {

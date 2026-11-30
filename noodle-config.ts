@@ -1,4 +1,5 @@
 import { closeSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -140,7 +141,11 @@ function readNoodleConfigFileIfPresent(path: string): NoodleConfigFile | undefin
 
 function readNoodleConfigFile(path: string): NoodleConfigFile {
 	// Keep I/O errors distinct from malformed content; neither permits overwriting existing settings.
-	const text = readFileSync(path, "utf-8");
+	const bytes = readFileSync(path);
+	if (!isUtf8(bytes)) throw new MalformedNoodleConfigError(
+		`Invalid UTF-8 in ${path}. Repair this file manually before changing settings to preserve memory/privacy settings.`,
+	);
+	const text = bytes.toString("utf8");
 	let raw: unknown;
 	try {
 		raw = JSON.parse(text);

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import crypto from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { resolveWatcherPolicy, saveWatcherPolicy, watcherConfigPath } from "../watchers-config.js";
@@ -49,6 +51,28 @@ test("invalid numeric settings are refused without any write", () => {
 test("symlinked configuration paths are neither read nor replaced", () => {
 	const f = fixture(); try { mkdirSync(join(f.cwd, ".pi")); const target = join(f.root, "external.json"); writeFileSync(target, '{"watchers":{"enabled":true}}'); symlinkSync(target, watcherConfigPath(f.cwd, f.agentDir, "project")); assert.equal(resolveWatcherPolicy(f.cwd, f.agentDir).policy.enabled, false); assert.throws(() => saveWatcherPolicy(f.cwd, f.agentDir, "project", "clear")); assert.equal(readFileSync(target, "utf8"), '{"watchers":{"enabled":true}}'); } finally { f.close(); }
 });
+test("a refused temporary file collision preserves the existing file and settings", () => {
+	const f = fixture();
+	const uuid = "e09f10de-1530-4260-b9e1-264ab52f5116";
+	const original = crypto.randomUUID;
+	try {
+		saveWatcherPolicy(f.cwd, f.agentDir, "project", { enabled: false });
+		const settings = watcherConfigPath(f.cwd, f.agentDir, "project");
+		const before = readFileSync(settings);
+		const occupied = settings + "." + uuid + ".tmp";
+		writeFileSync(occupied, "owned by the fixture", { flag: "wx" });
+		crypto.randomUUID = () => uuid;
+		syncBuiltinESMExports();
+		assert.throws(() => saveWatcherPolicy(f.cwd, f.agentDir, "project", { enabled: true }), /Cannot update project watcher settings/);
+		assert.ok(existsSync(occupied), "exclusive open failed: the writer must not unlink this file");
+		assert.equal(readFileSync(occupied, "utf8"), "owned by the fixture");
+		assert.deepEqual(readFileSync(settings), before);
+		assert.equal(existsSync(settings + ".lock"), false);
+	} finally {
+		crypto.randomUUID = original; syncBuiltinESMExports(); f.close();
+	}
+});
+
 test("settings lock contention fails without stealing or retrying a write", () => {
 	const f = fixture(); try { saveWatcherPolicy(f.cwd, f.agentDir, "global", { enabled: true }); const lock = `${watcherConfigPath(f.cwd, f.agentDir, "global")}.lock`; writeFileSync(lock, "synthetic owner"); assert.throws(() => saveWatcherPolicy(f.cwd, f.agentDir, "global", { enabled: false }), /no automatic retry/); assert.equal(readFileSync(lock, "utf8"), "synthetic owner"); assert.equal(resolveWatcherPolicy(f.cwd, f.agentDir).policy.enabled, true); } finally { f.close(); }
 });

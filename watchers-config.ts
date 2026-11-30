@@ -106,8 +106,9 @@ export function saveWatcherPolicy(cwd: string, agentDir: string, scope: WatcherS
 		else config.watchers = { ...parse(config.watchers), ...patch };
 		const text = `${JSON.stringify(config, null, "\t")}\n`;
 		if (Buffer.byteLength(text) > LIMIT) throw new Error("Watcher settings too large.");
-		temporary = `${path}.${randomUUID()}.tmp`;
-		const fd = openSync(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | NOFOLLOW, 0o600);
+		const candidate = `${path}.${randomUUID()}.tmp`;
+		const fd = openSync(candidate, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | NOFOLLOW, 0o600);
+		temporary = candidate; // Cleanup owns this path only after exclusive creation succeeds.
 		try { writeFileSync(fd, text, "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
 		directories(dirname(path), false); regular(path);
 		renameSync(temporary, path); temporary = undefined;

@@ -321,6 +321,17 @@ test("overlong normalization contexts reject rather than splitting marks or sile
 	assert.ok(text.includes(content.normalize("NFKC").toLowerCase()));
 });
 
+test("empty quoted archive phrases do not turn a search into a listing", t => {
+	const f = fixture(t), store = f.store();
+	store.append(f.input());
+	for (const query of ['""', '" "', '"', '"" ""']) {
+		assert.deepEqual(store.search({ project: f.a, query }), { records: [], nextOffset: null }, "unexpected unfiltered listing");
+	}
+	for (const query of [undefined, "", "  ", '"" fixture']) {
+		assert.equal(store.search({ project: f.a, query }).records.length, 1);
+	}
+});
+
 test("literal keywords/phrases, Unicode normalization, unsafe FTS syntax and query caps", (t) => {
 	const f = fixture(t), store = f.store();
 	const inputs = [

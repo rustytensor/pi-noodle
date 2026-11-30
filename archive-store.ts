@@ -648,6 +648,8 @@ export class ArchiveStore {
 		const size = limit(query.limit === undefined ? 20 : query.limit, ARCHIVE_STORE_LIMITS.page);
 		const match = matchQuery(query.query === undefined ? "" : query.query);
 		if (query.sessionId !== undefined) string(query.sessionId, "session ID", 512);
+		// A nonblank expression containing only empty phrases is not a request to list records.
+		if (!match && query.query?.trim()) return { records: [], nextOffset: null };
 		const where: string[] = [];
 		const args: SQLInputValue[] = [];
 		if (match) { where.push("records_fts MATCH ?"); args.push(match); }

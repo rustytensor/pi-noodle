@@ -78,6 +78,9 @@ test("explicit re-enable recovers a failed native startup without replaying it a
 		await assert.rejects(runtime.waitForToolAccessChange(), /fixture MCP configuration failure/);
 		assert.equal(attempts, 1);
 		fail = false;
+		runtime.setToolAccessEnabled(true); // Unrelated overlay update; Repo tools never went off.
+		await runtime.waitForToolAccessChange();
+		assert.equal(attempts, 1, "unchanged permission must not retry native startup");
 		permitted = false;
 		runtime.setToolAccessEnabled(false);
 		await runtime.waitForToolAccessChange();

@@ -52,6 +52,7 @@ export class NativeMcpController {
 	private pi?: ExtensionAPI;
 	private start?: { event: SessionStartEvent; ctx: ExtensionContext };
 	private current?: Generation;
+	private startupAttempted = false;
 	private readonly ownedNames = new Set<string>();
 	private enabled = false;
 	private disposed = false;
@@ -94,10 +95,15 @@ export class NativeMcpController {
 		this.enabled = enabled;
 		const revision = ++this.revision;
 		// Revoke synchronously, even when a previous enable is still queued.
-		const closing = enabled && this.options.hasToolAccess() ? Promise.resolve() : this.revoke({ type: "session_shutdown", reason: "reload" });
+		const allowed = enabled && this.options.hasToolAccess();
+		if (!allowed) this.startupAttempted = false;
+		const closing = allowed ? Promise.resolve() : this.revoke({ type: "session_shutdown", reason: "reload" });
 		this.transition = Promise.all([this.transition.catch(() => {}), closing]).then(async () => {
 			if (revision !== this.revision || !this.enabled || this.disposed || !this.start || !this.pi || !this.options.hasToolAccess() || this.options.lifetimeSignal?.aborted) return;
-			if (this.current) return;
+			if (!allowed || this.startupAttempted) return;
+			// Consume this grant's attempt only after the side session is bound.
+			// Cleanup after a failed start must not authorize another attempt.
+			this.startupAttempted = true;
 			const generation: Generation = {
 				abort: new AbortController(), definitions: new Map(), unsubscribers: new Set(), starts: new Set(), shutdowns: new Set(),
 			};

@@ -178,8 +178,11 @@ test("a dev alias is rejected even alongside a valid stable version on a new com
 	const head = addCommit(r.cwd);
 	annotate(r.cwd, head, "v1.5.0");
 	ok(check(r));
-	annotate(r.cwd, head, "1.5.0-dev.1");
-	fails(check(r), /Invalid release tag/);
+	for (const alias of ["dev", "1.5.0-dev.1"]) {
+		annotate(r.cwd, head, alias);
+		fails(check(r), /Invalid release tag/);
+		git(r.cwd, "tag", "-d", alias);
+	}
 });
 
 test("a stable tag name cannot cover different required commits across namespaces", (t) => {

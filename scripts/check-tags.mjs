@@ -95,9 +95,9 @@ export function checkTags({ head = "HEAD", baseline = POLICY_BASELINE, tagPrefix
 	for (const ref of refs) {
 		const prefix = prefixes.find((p) => ref.startsWith(p));
 		const name = ref.slice(prefix.length);
-		// SHA aliases never provide coverage. Numeric/prerelease aliases are
-		// checked too, so a new commit cannot smuggle in a dev tag alongside vX.Y.Z.
-		if (!/^\d/.test(name) && !name.startsWith("v")) continue;
+		// Check bare dev and version-like names even alongside a valid stable tag.
+		// Historical commit-<sha> aliases still provide no coverage.
+		if (name !== "dev" && !/^\d/.test(name) && !name.startsWith("v")) continue;
 		let target;
 		try { target = commit(ref); } catch { continue; }
 		if (!required.has(target)) continue;

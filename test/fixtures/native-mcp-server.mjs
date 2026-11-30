@@ -15,7 +15,7 @@ const tool = (name, readOnlyHint = true) => ({
 	name, description: `${name} deterministic fixture operation`, inputSchema: schema,
 	annotations: { readOnlyHint, destructiveHint: !readOnlyHint, idempotentHint: false, openWorldHint: false },
 });
-const tools = () => [tool("direct_echo"), tool("deferred_echo"), tool("code_echo"), tool("destructive_echo", false), tool("hidden_echo"), tool(revision === 0 ? "withdrawn_echo" : "late_echo")];
+const tools = () => [{ ...tool("direct_echo"), description: `direct_echo fixture revision ${revision}` }, tool("deferred_echo"), tool("code_echo"), tool("destructive_echo", false), tool("hidden_echo"), tool(revision === 0 ? "withdrawn_echo" : "late_echo")];
 const stop = (reason) => {
 	if (stopping) return;
 	stopping = true;

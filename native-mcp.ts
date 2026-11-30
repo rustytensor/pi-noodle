@@ -243,7 +243,7 @@ export class NativeMcpController {
 	}
 
 	private wrapTool(definition: ToolDefinition, generation: Generation): ToolDefinition {
-		return {
+		const wrapped: ToolDefinition = {
 			...definition,
 			// Serialize model-issued side batches just like local side tools. The
 			// script's explicit ctx.executeTool concurrency still uses live gates.
@@ -252,7 +252,9 @@ export class NativeMcpController {
 				this.assertLive(generation, signal);
 				// A tools/list_changed withdrawal can happen within the same
 				// permission epoch, after an SDK call already captured this definition.
-				if (!this.isToolAvailable(definition.name)) throw new Error("/noodle native MCP tool is disabled or withdrawn.");
+				if (generation.definitions.get(definition.name) !== wrapped || wrapped.exposure === "hidden") {
+					throw new Error("/noodle native MCP tool is disabled, withdrawn, or replaced.");
+				}
 				const signals = [generation.abort.signal, signal, this.options.lifetimeSignal].filter((value): value is AbortSignal => !!value);
 				const callSignal = AbortSignal.any(signals);
 				// An OLD codemode script must not call tools from a NEW permission
@@ -272,5 +274,6 @@ export class NativeMcpController {
 				return result;
 			},
 		};
+		return wrapped;
 	}
 }

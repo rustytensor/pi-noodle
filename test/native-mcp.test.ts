@@ -284,14 +284,18 @@ test("late native connection and tools/list_changed refresh actual exposures and
 		const withdrawn = "mcp__fixture__withdrawn_echo", late = "mcp__fixture__late_echo";
 		await host.prompt(runtime, [call(withdrawn, "before-change")]);
 		const prepared = session.getToolDefinition(withdrawn)!;
+		const previousDirect = session.getToolDefinition(direct)!;
 		local.changeTools();
 		await connected(runtime, late);
 		assert.equal(session.getAllTools().find((tool) => tool.name === withdrawn)?.exposure, "hidden");
 		assert.equal(session.getActiveToolNames().includes(withdrawn), false);
 		await assert.rejects(prepared.execute("prepared-before-withdrawal", { value: "withdrawn-prepared" }, undefined, undefined,
 			session.extensionRunner.createContext() as ExtensionToolContext), /disabled|withdrawn/i);
-		await host.prompt(runtime, [call(late, "after-change")], [call(withdrawn, "withdrawn-must-not-run")]);
-		assert.deepEqual(local.calls().map((entry) => entry.value), ["before-change", "after-change"]);
+		assert.match(session.getToolDefinition(direct)!.description, /direct_echo fixture revision 1/);
+		await assert.rejects(previousDirect.execute("prepared-before-replacement", { value: "stale-direct" }, undefined, undefined,
+			session.extensionRunner.createContext() as ExtensionToolContext), /replaced/i);
+		await host.prompt(runtime, [call(late, "after-change")], [call(direct, "fresh-direct")], [call(withdrawn, "withdrawn-must-not-run")]);
+		assert.deepEqual(local.calls().map((entry) => entry.value), ["before-change", "after-change", "fresh-direct"]);
 		assert.ok(local.entries().some((entry) => entry.event === "tools-listed" && entry.revision === 1));
 		await disposeRuntime(runtime); await local.stopped();
 	});

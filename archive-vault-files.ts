@@ -32,7 +32,7 @@ export interface VaultTransition {
 	legacySourcePresent?: boolean;
 }
 /** Filesystem metadata only; database bodies are never read by this preflight. */
-export interface VaultGenerationFiles { databaseBytes: number | undefined; filesPresent: boolean }
+export interface VaultGenerationFiles { databaseBytes: number | undefined; databaseIdentity: string | null; filesPresent: boolean }
 export type VaultState = VaultReady | VaultTransition;
 export interface ArchiveVaultLocked {
 	read(): VaultState | undefined;
@@ -422,7 +422,7 @@ export class ArchiveVaultFiles {
 			// presence/inode, not a filesystem-content snapshot or immutable size.
 			if (prior ? !main || !same(prior, main) : !!main) fail("UNSAFE_STORAGE");
 		} else pins?.set(g.id, main);
-		return { databaseBytes: main?.size, filesPresent };
+		return { databaseBytes: main?.size, databaseIdentity: main ? `${main.dev}:${main.ino}` : null, filesPresent };
 	}
 	private assertLock(lock: Lock): void {
 		if (!lock.active) fail("STALE_LOCK");

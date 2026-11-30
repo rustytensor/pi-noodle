@@ -18,7 +18,7 @@ pi-noodle: your Pi agent's inner voice and memory.
 pi install npm:pi-noodle
 ```
 
-<p><strong>Current version:</strong> 1.15.15</p>
+<p><strong>Current version:</strong> 1.15.16</p>
 
 [Editable SVG logo](docs/assets/noodle-logo-editable.svg) · [Releases](https://github.com/rustytensor/pi-noodle/releases) · [Issues](https://github.com/rustytensor/pi-noodle/issues)
 

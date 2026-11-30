@@ -624,14 +624,15 @@ test("legacy source presence flag is optional, strict and only valid for legacy 
 
 test("generation preflight is nofollow, metadata-only and distinguishes absent/zero/nonzero files", t => {
 	const f = fixture(t), legacy = { id: "legacy", envelope: null };
-	assert.deepEqual(f.files.generationFiles(legacy), { databaseBytes: undefined, filesPresent: false });
+	assert.deepEqual(f.files.generationFiles(legacy), { databaseBytes: undefined, databaseIdentity: null, filesPresent: false });
 	assert.deepEqual(fs.readdirSync(f.base), []);
 	const state = f.save() as VaultReady; f.files.withLock(locked => locked.ensureStorageDir(state.active.id));
 	const path = join(f.root, "vaults", state.active.id, "archive.sqlite");
 	for (const bytes of [Buffer.alloc(0), Buffer.from("synthetic body must never be read")]) {
 		fs.writeFileSync(path, bytes, { mode: 0o600 });
 		fault("readSync", (() => { assert.fail("preflight must not read any file body"); }) as typeof fs.readSync, () => {
-			assert.deepEqual(f.files.generationFiles(state.active), { databaseBytes: bytes.length, filesPresent: true });
+			const main = fs.lstatSync(path);
+			assert.deepEqual(f.files.generationFiles(state.active), { databaseBytes: bytes.length, databaseIdentity: `${main.dev}:${main.ino}`, filesPresent: true });
 		});
 	}
 	fs.chmodSync(path, 0o644); fails(() => f.files.generationFiles(state.active), "UNSAFE_STORAGE"); fs.chmodSync(path, 0o600);
@@ -645,8 +646,10 @@ test("unlocked and lock-local generation observation never opens any SQLite file
 		const f = fixture(t), state = f.save(ready(kind === "cipher")) as VaultReady;
 		const g = kind === "legacy" ? { id: "legacy", envelope: null } : state.active;
 		const dir = kind === "legacy" ? f.root : f.files.withLock(locked => locked.ensureStorageDir(g.id));
-		const body = "synthetic SQLite metadata fixture", expected = { databaseBytes: Buffer.byteLength(body), filesPresent: true };
+		const body = "synthetic SQLite metadata fixture";
 		for (const name of names) fs.writeFileSync(join(dir, name), body, { mode: 0o600 });
+		const main = fs.lstatSync(join(dir, "archive.sqlite"));
+		const expected = { databaseBytes: Buffer.byteLength(body), databaseIdentity: `${main.dev}:${main.ino}`, filesPresent: true };
 		const open = fs.openSync; let sqliteOpens = 0;
 		fault("openSync", ((path: fs.PathLike, ...args: unknown[]) => {
 			if (names.some(name => String(path) === join(dir, name))) {

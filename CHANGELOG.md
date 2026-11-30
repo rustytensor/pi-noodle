@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.16] - 2026-11-30
+
+### Fixed
+- Check that the active archive database is still the same file after password entry and before publishing migration metadata. The check does not open the database or require its size to stay constant.
+
 ## [1.15.15] - 2026-11-30
 
 ### Fixed

@@ -1366,6 +1366,25 @@ test("missing/zero/unsafe managed plaintext source refuses encryption before pro
 	}
 });
 
+test("source inode changed during password setup refuses before Transition publication", async t => {
+	const f = fixture(t), state = plaintextActive(f), vault = f.vault();
+	const dir = join(f.files.rootPath, "vaults"), path = join(dir, state.active.id, "archive.sqlite");
+	const retained = join(f.root, "retained-source.sqlite");
+	f.prompt = async () => {
+		if (!fs.existsSync(retained)) {
+			// Keep the original allocated; the byte-identical copy must be a distinct file.
+			fs.renameSync(path, retained);
+			fs.copyFileSync(retained, path);
+		}
+		return PASSWORD;
+	};
+	assert.match((await vault.command(`encryption on ${CONFIRM}`, f.ctx))!, /Manual source inspection\/restoration.*No storage changes were started/);
+	assert.equal(f.prompts, 2);
+	assert.ok(fs.existsSync(retained));
+	assert.deepEqual(f.files.read(), state);
+	assert.deepEqual(fs.readdirSync(dir), [state.active.id]);
+});
+
 test("source presence changed during password setup refuses before Transition publication", async t => {
 	for (const kind of ["managed-disappear", "legacy-appear", "legacy-zero"]) {
 		const f = fixture(t), state = kind === "managed-disappear" ? plaintextActive(f) : undefined, vault = f.vault();

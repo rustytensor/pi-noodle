@@ -355,13 +355,16 @@ export class ArchiveVault {
 			return info.isFile() && !info.isSymbolicLink() && info.size > 0;
 		} catch { return false; }
 	}
-	#sourcePresent(generation: VaultGeneration, files: Pick<ArchiveVaultFiles, "generationFiles">): boolean {
+	#sourceIdentity(generation: VaultGeneration, files: Pick<ArchiveVaultFiles, "generationFiles">): string | null {
 		try {
 			const info = files.generationFiles(generation);
-			if (info.databaseBytes === undefined && !info.filesPresent) return false;
-			if (info.databaseBytes !== undefined && info.databaseBytes > 0) return true;
+			if (info.databaseBytes === undefined && !info.filesPresent) return null;
+			if (info.databaseBytes !== undefined && info.databaseBytes > 0 && info.databaseIdentity !== null) return info.databaseIdentity;
 		} catch { /* Unsafe metadata-only preflight is not an empty archive. */ }
 		return fail(SOURCE_INSPECTION);
+	}
+	#sourcePresent(generation: VaultGeneration, files: Pick<ArchiveVaultFiles, "generationFiles">): boolean {
+		return this.#sourceIdentity(generation, files) !== null;
 	}
 	#requireSource(generation: VaultGeneration, expected: boolean, files: Pick<ArchiveVaultFiles, "generationFiles">): void {
 		if (this.#sourcePresent(generation, files) !== expected) fail(SOURCE_INSPECTION);
@@ -688,7 +691,8 @@ export class ArchiveVault {
 		if (!!state?.active.envelope === encrypt) return `Archive encryption already ${encrypt ? "on" : "off"}.`;
 		if ((state?.retired.length ?? 0) >= 8) fail("Retired-generation limit reached; explicit cleanup required before migration.");
 		const sourceGeneration = state?.active ?? { id: "legacy", envelope: null };
-		const sourcePresent = this.#sourcePresent(sourceGeneration, this.#core.files);
+		const sourceIdentity = this.#sourceIdentity(sourceGeneration, this.#core.files);
+		const sourcePresent = sourceIdentity !== null;
 		if (sourceGeneration.id !== "legacy" && !sourcePresent) fail(SOURCE_INSPECTION); // BEFORE notice/prompt/marker.
 		// Migration closes/revokes the ordinary grant before asynchronous copying.
 		// Do not silently extend a timed key beyond its original deadline.
@@ -724,7 +728,7 @@ export class ArchiveVault {
 					this.#check(pending, locked);
 					if (this.#core.closeFailed) fail("Resource close failed; stop Pi and inspect before migration.");
 					const checkSource = () => {
-						try { this.#requireSource(sourceGeneration, sourcePresent, locked); }
+						try { if (this.#sourceIdentity(sourceGeneration, locked) !== sourceIdentity) fail(SOURCE_INSPECTION); }
 						catch (error) { sourceFailed = true; throw error; }
 					};
 					checkSource();

@@ -108,6 +108,9 @@ export class NoodleDraftEditor implements Focusable {
 	 */
 	handlePasteInput(data: string, discard = false): boolean {
 		if (this.disposed || !data) return false;
+		// Only a consumed terminator suffix can leave a one-byte startTail.
+		// Drop that old Escape, not the fresh packet, if it cannot continue it.
+		if (this.startTail === "\x1b" && !data.startsWith("[")) this.resetPaste();
 		if (!this.inPaste) {
 			const pendingStart = Boolean(this.startTail);
 			const packet = this.startTail + data;
@@ -138,15 +141,38 @@ export class NoodleDraftEditor implements Focusable {
 			if (!this.pasteDiscard) this.appendPaste(packet.slice(0, packet.length - tail));
 			return true;
 		}
-		if (!this.pasteDiscard) this.appendPaste(packet.slice(0, end));
-		const paste = this.pasteBuffer;
-		const rejected = this.pasteRejected || this.pasteDiscard;
-		this.resetPaste();
-		// Public insertion avoids Pi marker-ID collisions with literal markers,
-		// stale history, and recursively expanded IDs. Anything attached AFTER
-		// the terminator is dropped, including Enter or confirmation shortcuts.
-		if (!rejected) this.insertText(paste);
+		let paste: string | undefined;
+		try {
+			if (!this.pasteDiscard) this.appendPaste(packet.slice(0, end));
+			if (!this.pasteDiscard && !this.pasteRejected) paste = this.pasteBuffer;
+		} finally {
+			this.resetPaste();
+			this.drainSuffix(packet, end + PASTE_END.length);
+		}
+		if (paste !== undefined) this.insertText(paste);
 		return true;
+	}
+
+	/** Attached bytes are never edited or dispatched. Carry only unfinished framing. */
+	private drainSuffix(packet: string, offset: number): void {
+		while (offset < packet.length) {
+			const start = packet.indexOf(PASTE_START, offset);
+			if (start < 0) {
+				const tail = delimiterTail(packet, PASTE_START);
+				if (tail) {
+					this.startTail = PASTE_START.slice(0, tail);
+					this.pasteDiscard = true;
+				}
+				return;
+			}
+			const end = packet.indexOf(PASTE_END, start + PASTE_START.length);
+			if (end < 0) {
+				this.inPaste = this.pasteDiscard = true;
+				this.pasteTail = PASTE_END.slice(0, delimiterTail(packet, PASTE_END));
+				return;
+			}
+			offset = end + PASTE_END.length;
+		}
 	}
 
 	/** Carry only framing across a thread reset, discarding all old paste text. */

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.15.15] - 2026-11-30
+
+### Fixed
+- Drain unfinished bracketed paste frames attached to a paste terminator without dispatching their content as shortcuts. Finishing a rejected paste also clears its state if the error handler throws.
+
 ## [1.15.14] - 2026-11-30
 
 ### Fixed

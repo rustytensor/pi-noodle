@@ -419,6 +419,39 @@ test("paste terminator suffixes never replay submit, globals, or confirmation ke
 	assert.deepEqual(f.submits, []);
 });
 
+test("attached frames drain iteratively, including every split of the last opener", () => {
+	const start = "\x1b[200~", end = "\x1b[201~";
+	for (let split = 1; split <= start.length; split++) {
+		const f = fixture("base");
+		assert.equal(f.editor.handlePasteInput(paste("A") + paste("ignored").repeat(10000) + "extra" + start.slice(0, split)), true);
+		assert.equal(f.editor.hasPendingPaste(), true);
+		if (split < start.length) assert.equal(f.editor.handlePasteInput(start.slice(split)), true);
+		assert.equal(f.editor.handlePasteInput("fixture" + end.slice(0, 3)), true);
+		assert.equal(f.editor.handlePasteInput(end.slice(3) + "extra"), true);
+		assert.equal(f.editor.hasPendingPaste(), false);
+		assert.equal(f.editor.handlePasteInput("\x1b"), false);
+		assert.deepEqual(f.changes, ["baseA"]);
+		assert.deepEqual(f.submits, []);
+	}
+});
+
+test("a throwing rejection still settles the terminator and carries only unfinished framing", () => {
+	const host = { requestRender() {}, terminal: { rows: 10, columns: 40 } } as unknown as TUI;
+	const failure = new Error("fixture rejection");
+	for (const suffix of ["", "\x1b[20", "\x1b[200~part\x1b[20"]) {
+		const editor = new NoodleDraftEditor(host, theme, {
+			onError() { throw failure; }, onChange() { assert.fail("unexpected change"); }, onSubmit() { assert.fail("unexpected submit"); },
+		}, "base");
+		assert.throws(() => editor.handlePasteInput(paste("x".repeat(MAX_DRAFT_BYTES)) + suffix), (e) => e === failure);
+		assert.equal(editor.hasPendingPaste(), Boolean(suffix));
+		if (suffix === "\x1b[20") assert.equal(editor.handlePasteInput("0~fixture\x1b[201~"), true);
+		else if (suffix) assert.equal(editor.handlePasteInput("1~"), true);
+		assert.equal(editor.hasPendingPaste(), false);
+		assert.equal(editor.getText(), "base");
+		assert.equal(editor.handlePasteInput("\x1b"), false);
+	}
+});
+
 test("paste pre-routing leaves ordinary keys alone and consumes malformed opener completion", () => {
 	const f = fixture("saved");
 	for (const data of ["hello", "\x1b", "\t", "\x0f", "\x1b[5~", "\r", "y"]) {

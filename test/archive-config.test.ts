@@ -182,6 +182,20 @@ test("untrusted projects pause all archive but controls stay readable/manageable
 	assert.deepEqual(f.policy().policy, defaults);
 });
 
+test("archive settings preserve unrelated numeric tokens without rounding", (t) => {
+	const f = fixture(t);
+	for (const token of ["9007199254740993", "0.10000000000000001", "1e400", "1e-400", "-0", "1.0"]) {
+		f.write("project", `{"other":[{"id":${token}}],"archive":{"enabled":true}}`);
+		f.save("project", { capture: false });
+		assert.equal(f.policy().policy.capture, false);
+		assert.ok(fs.readFileSync(f.path("project"), "utf8").includes(`"id": ${token}\n`), `lost numeric token ${token}`);
+		f.clear("project");
+		assert.ok(fs.readFileSync(f.path("project"), "utf8").includes(`"id": ${token}\n`));
+	}
+	f.write("project", '{"archive":1e400}');
+	assert.throws(() => f.save("project", { enabled: true }), /Cannot update project archive settings/);
+});
+
 test("patches preserve model/thinking, unknown keys and unspecified controls", (t) => {
 	const f = fixture(t);
 	for (const scope of ["global", "project"] as const) {

@@ -166,7 +166,14 @@ function regularFile(path: string): ReturnType<typeof lstatSync> | undefined {
 	return stat;
 }
 
-function readConfig(path: string): Config | undefined {
+// Only hand the serializer numeric tokens taken directly from the validated JSON.
+function preserveNumber(_key: string, value: unknown, context?: { source?: string }): unknown {
+	if (typeof value !== "number") return value;
+	if (!context?.source) throw new Error("Cannot preserve an archive settings number.");
+	return (JSON as JSON & { rawJSON(source: string): object }).rawJSON(context.source);
+}
+
+function readConfig(path: string, forRewrite = false): Config | undefined {
 	if (!directories(dirname(path), false)) return undefined;
 	const stat = regularFile(path);
 	if (!stat) return undefined;
@@ -200,7 +207,8 @@ function readConfig(path: string): Config | undefined {
 	const record = config as Config;
 	// Validate controls even for clear calls; no operation may repair an invalid file.
 	parsePolicy(record.archive);
-	return record;
+	// Validate the original types before substituting any lossless numeric tokens.
+	return forRewrite ? JSON.parse(text, preserveNumber) as Config : record;
 }
 
 function changeConfig(cwd: string, agentDir: string, scope: Scope, change: (config: Config) => boolean): void {
@@ -218,7 +226,7 @@ function changeConfig(cwd: string, agentDir: string, scope: Scope, change: (conf
 		}
 		directories(dirname(path), true);
 		withLock(path, () => {
-			const config = readConfig(path) ?? {};
+			const config = readConfig(path, true) ?? {};
 			if (change(config)) writeConfig(path, config);
 			updateFinished = true;
 		});

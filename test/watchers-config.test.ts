@@ -32,6 +32,19 @@ test("clear removes only watcher controls and fallback may re-enable", () => {
 		saveWatcherPolicy(f.cwd, f.agentDir, "project", "clear"); assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { other: "retain" }); assert.equal(resolveWatcherPolicy(f.cwd, f.agentDir).policy.enabled, true);
 	} finally { f.close(); }
 });
+test("watcher set and clear preserve unrelated numeric tokens", () => {
+	const f = fixture();
+	try {
+		mkdirSync(join(f.cwd, ".pi"));
+		const path = watcherConfigPath(f.cwd, f.agentDir, "project");
+		for (const patch of [{ enabled: false }, "clear"] as const) {
+			writeFileSync(path, '{"other":{"ids":[9007199254740993,1e999,-0,1.0]},"watchers":{"maxWatchers":3}}');
+			saveWatcherPolicy(f.cwd, f.agentDir, "project", patch);
+			assert.match(readFileSync(path, "utf8"), /9007199254740993,\s*1e999,\s*-0,\s*1\.0/);
+			assert.deepEqual(resolveWatcherPolicy(f.cwd, f.agentDir).errors, []);
+		}
+	} finally { f.close(); }
+});
 test("malformed JSON disables watchers and cannot be repaired by a write", () => {
 	const f = fixture(); try {
 		mkdirSync(join(f.cwd, ".pi")); const file = watcherConfigPath(f.cwd, f.agentDir, "project"); writeFileSync(file, "{sensitive invalid text");

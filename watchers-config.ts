@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openS
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { isUtf8 } from "node:buffer";
+import { preserveSettingsNumber } from "./settings-json.js";
 import { storageName } from "./storage-layout.js";
 import { WATCHER_DEFAULTS, type WatcherPolicy, type WatcherScope } from "./watchers-types.js";
 
@@ -58,7 +59,7 @@ function regular(path: string) {
 		return s;
 	} catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }
-function readConfig(path: string): Config | undefined {
+function readConfig(path: string, forRewrite = false): Config | undefined {
 	if (!directories(dirname(path), false)) return undefined;
 	const before = regular(path); if (!before) return undefined;
 	if (before.size > LIMIT) throw new Error("Watcher settings too large.");
@@ -73,10 +74,11 @@ function readConfig(path: string): Config | undefined {
 		if (count !== stat.size || !isUtf8(bytes.subarray(0, count))) throw new Error("Invalid watcher settings read.");
 		bytes = bytes.subarray(0, count);
 	} finally { closeSync(fd); }
-	const value: unknown = JSON.parse(bytes.toString("utf8"));
+	const text = bytes.toString("utf8");
+	const value: unknown = JSON.parse(text);
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid watcher settings object.");
 	parse((value as Config).watchers);
-	return value as Config;
+	return forRewrite ? JSON.parse(text, preserveSettingsNumber) as Config : value as Config;
 }
 export function resolveWatcherPolicy(cwd: string, agentDir: string, trusted = true): { policy: WatcherPolicy; errors: string[] } {
 	const errors: string[] = [];
@@ -101,9 +103,9 @@ export function saveWatcherPolicy(cwd: string, agentDir: string, scope: WatcherS
 		// Refuse contention rather than stealing a lock or retrying an uncertain write.
 		lockFd = openSync(lock, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | NOFOLLOW, 0o600);
 		lockIdentity = fstatSync(lockFd);
-		const config = readConfig(path) ?? {};
+		const config = readConfig(path, true) ?? {};
 		if (patch === "clear") delete config.watchers;
-		else config.watchers = { ...parse(config.watchers), ...patch };
+		else config.watchers = { ...(config.watchers as Config | undefined), ...patch };
 		const text = `${JSON.stringify(config, null, "\t")}\n`;
 		if (Buffer.byteLength(text) > LIMIT) throw new Error("Watcher settings too large.");
 		const candidate = `${path}.${randomUUID()}.tmp`;

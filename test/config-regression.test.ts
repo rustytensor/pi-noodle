@@ -10,7 +10,7 @@ import {
 	saveNoodleModelSelectionSetting, saveNoodleThinkingSelectionSetting,
 } from "../noodle-config.js";
 
-import { clearMemoryPolicy, resolveMemoryPolicy, saveMemoryPolicy } from "../memory-config.js";
+import { clearMemoryPolicy, markMemoryDisclosure, resolveMemoryPolicy, saveMemoryPolicy } from "../memory-config.js";
 
 // Deterministic fault injection works even when tests run as root. Never touches host config.
 function withFsFault<K extends "readFileSync" | "writeFileSync" | "renameSync" | "fsyncSync" | "openSync" | "rmSync">(
@@ -168,6 +168,17 @@ export async function runConfigRegressionTests(): Promise<void> {
 					assert.equal(after.mtimeMs, before.mtimeMs, "refusal must not write the file");
 					assert.deepEqual(fs.readdirSync(dirname(path)), [scope === "project" ? "jarvis.json" : "pi-jarvis.json"], "refusal must not leave temporary files");
 				}
+			}
+
+			for (const run of [
+				...settingActions.map(action => action.run),
+				() => saveMemoryPolicy(cwd, agentDir, scope, { capture: false }),
+				() => clearMemoryPolicy(cwd, agentDir, scope),
+				...(scope === "global" ? [() => markMemoryDisclosure(agentDir)] : []),
+			]) {
+				fs.writeFileSync(path, '{"extra":[9007199254740993,1e999,-0,1.0],"memory":{"enabled":false}}');
+				run();
+				assert.match(fs.readFileSync(path, "utf8"), /9007199254740993,\s*1e999,\s*-0,\s*1\.0/);
 			}
 
 			// Replacement characters are valid text; an invalid input byte must not be decoded as one.

@@ -6,6 +6,7 @@ import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import type { MemoryPolicy } from "./memory-types.js";
+import { preserveSettingsNumber } from "./settings-json.js";
 import { storageName } from "./storage-layout.js";
 
 type Scope = "global" | "project";
@@ -178,6 +179,10 @@ function regularFile(path: string): ReturnType<typeof lstatSync> | undefined {
 }
 
 function readConfig(path: string): Config | undefined {
+	return readConfigDocument(path)?.record;
+}
+
+function readConfigDocument(path: string): { record: Config; text: string } | undefined {
 	if (!directories(dirname(path), false)) return undefined;
 	const stat = regularFile(path);
 	if (!stat) return undefined;
@@ -211,7 +216,7 @@ function readConfig(path: string): Config | undefined {
 	const record = config as Config;
 	// Validate controls even for disclosure/clear calls; none may repair an invalid file.
 	parsePolicy(record.memory);
-	return record;
+	return { record, text };
 }
 
 function changeConfig(cwd: string, agentDir: string, scope: Scope, change: (config: Config) => boolean): void {
@@ -227,8 +232,12 @@ function changeConfig(cwd: string, agentDir: string, scope: Scope, change: (conf
 		}
 		directories(dirname(path), true);
 		withLock(path, () => {
-			const config = readConfig(path) ?? {};
-			if (change(config)) writeConfig(path, config);
+			const doc = readConfigDocument(path);
+			// Check for a no-op on normal values, then apply the same patch to the exact number tokens.
+			if (!change({ ...doc?.record })) return;
+			const config: Config = doc ? JSON.parse(doc.text, preserveSettingsNumber) : {};
+			change(config);
+			writeConfig(path, config);
 		});
 	} catch {
 		throw new Error(`Cannot update ${scope} memory settings.`);

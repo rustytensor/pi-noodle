@@ -3,6 +3,7 @@ import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { preserveSettingsNumber } from "./settings-json.js";
 import { storageName } from "./storage-layout.js";
 
 export type NoodleModelSelectionScope = "global" | "project";
@@ -116,7 +117,7 @@ function clearNoodleConfigSetting(
 	agentDir: string,
 ): void {
 	const path = getNoodleConfigPath(cwd, scope, agentDir);
-	const config = readNoodleConfigFileIfPresent(path);
+	const config = readNoodleConfigFileIfPresent(path, true);
 	if (!config) return;
 
 	delete config[setting];
@@ -130,16 +131,16 @@ function clearNoodleConfigSetting(
 
 export class MalformedNoodleConfigError extends Error {}
 
-function readNoodleConfigFileIfPresent(path: string): NoodleConfigFile | undefined {
+function readNoodleConfigFileIfPresent(path: string, forRewrite = false): NoodleConfigFile | undefined {
 	try {
-		return readNoodleConfigFile(path);
+		return readNoodleConfigFile(path, forRewrite);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
 		throw error;
 	}
 }
 
-function readNoodleConfigFile(path: string): NoodleConfigFile {
+function readNoodleConfigFile(path: string, forRewrite: boolean): NoodleConfigFile {
 	// Keep I/O errors distinct from malformed content; neither permits overwriting existing settings.
 	const bytes = readFileSync(path);
 	if (!isUtf8(bytes)) throw new MalformedNoodleConfigError(
@@ -163,12 +164,13 @@ function readNoodleConfigFile(path: string): NoodleConfigFile {
 		);
 	}
 
-	return { ...(raw as Record<string, unknown>) };
+	// Raw number tokens are objects. Check the original root type before wrapping any numbers.
+	return forRewrite ? JSON.parse(text, preserveSettingsNumber) as NoodleConfigFile : raw as NoodleConfigFile;
 }
 
 function readExistingNoodleConfigFileForWrite(path: string): NoodleConfigFile {
 	// Shared files can contain memory kill switches and unknown settings. Never recover by discarding them.
-	return readNoodleConfigFileIfPresent(path) ?? {};
+	return readNoodleConfigFileIfPresent(path, true) ?? {};
 }
 
 function writeNoodleConfigFile(path: string, config: NoodleConfigFile): void {

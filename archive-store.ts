@@ -1,3 +1,4 @@
+import { SNAPSHOT_LIMITS, SNAPSHOT_TYPE, snapshotItems, type SnapshotSources } from "./archive-compaction.js";
 import { createHash } from "node:crypto";
 import {
 	chmodSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync,
@@ -53,6 +54,8 @@ const SHADOW_SCHEMA = [
 	"CREATE TABLE 'records_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID",
 ];
 const SCHEMA_LIMIT = SCHEMA.length + SHADOW_SCHEMA.length + 1;
+// Derived snapshots are human-readable; ordinary model tools expose source journal rows only.
+const SOURCE_RECORDS = `r.type <> '${SNAPSHOT_TYPE}'`;
 const COLUMNS = "r.id,r.project,r.session_id,r.entry_id,r.parent_id,r.lane,r.type,r.role,r.timestamp,r.timestamp_ms,r.bytes,r.excerpt,EXISTS(SELECT 1 FROM tombstones t WHERE t.id=r.id) AS tombstoned";
 function failure(message: string): never { throw new Error(`Invalid archive ${message}`); }
 const normalized = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\s\0]+/gu, " ").trim();
@@ -600,7 +603,7 @@ export class ArchiveStore {
 		// open. Strict constraints validate writes, summaries/pages validate
 		// accessed rows, and SQLite errors propagate without reset or repair.
 	}
-	private write<T>(action: () => T): T {
+	private write<T>(action: () => T, guard?: () => void): T {
 		const db = this.open(true);
 		db.exec("BEGIN IMMEDIATE");
 		try {
@@ -609,6 +612,7 @@ export class ArchiveStore {
 			this.guard?.();
 			const result = action();
 			this.guard?.();
+			guard?.();
 			db.exec("COMMIT");
 			this.checkFiles();
 			return result;
@@ -618,28 +622,62 @@ export class ArchiveStore {
 	append(input: ArchiveInput): "saved" | "duplicate" | "deleted" {
 		validateInput(input);
 		const raw = serialize(input.entry);
+		return this.write(() => this.insert(input, raw));
+	}
+	private insert(input: ArchiveInput, raw: string): "saved" | "duplicate" | "deleted" {
 		const id = identity(input.project, input.sessionId, input.entry.id);
-		return this.write(() => {
-			if (this.prepare("SELECT 1 FROM tombstones WHERE id=?").get(id)) return "deleted";
-			// Compare in the existing write transaction; never return the old
-			// (potentially 64 MiB) raw payload into JS. Lane is provenance, not
-			// identity: an identical import is still a duplicate.
-			const existing = this.prepare("SELECT raw_json=? AS identical FROM records WHERE id=?").get(raw, id);
-			if (existing) {
-				if (existing.identical === 1) return "duplicate";
-				throw new Error("Archive entry identity has a conflicting serialized payload; not saved or replaced");
-			}
-			const text = searchable(input, this.indexLimits);
-			const inserted = this.prepare(`INSERT INTO records(id,project,session_id,entry_id,parent_id,lane,type,role,timestamp,timestamp_ms,bytes,characters,raw_json,search_text,excerpt)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?,length(?),?,?,substr(?,1,480)||CASE WHEN length(?)>480 THEN '…' ELSE '' END)`)
-				.run(id, input.project, input.sessionId, input.entry.id, input.entry.parentId, input.lane, input.entry.type, role(input.entry) ?? null,
-					input.entry.timestamp, timestamp(input.entry.timestamp), Buffer.byteLength(raw), raw, raw, text, text, text);
-			this.prepare("INSERT INTO records_fts(rowid,search_text) VALUES(?,?)").run(inserted.lastInsertRowid, text);
-			return "saved";
-		});
+		if (this.prepare("SELECT 1 FROM tombstones WHERE id=?").get(id)) return "deleted";
+		// Compare in the existing write transaction; never return the old
+		// (potentially 64 MiB) raw payload into JS. Lane is provenance, not
+		// identity: an identical import is still a duplicate.
+		const existing = this.prepare("SELECT raw_json=? AS identical FROM records WHERE id=?").get(raw, id);
+		if (existing) {
+			if (existing.identical === 1) return "duplicate";
+			throw new Error("Archive entry identity has a conflicting serialized payload; not saved or replaced");
+		}
+		const text = searchable(input, this.indexLimits);
+		const inserted = this.prepare(`INSERT INTO records(id,project,session_id,entry_id,parent_id,lane,type,role,timestamp,timestamp_ms,bytes,characters,raw_json,search_text,excerpt)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,length(?),?,?,substr(?,1,480)||CASE WHEN length(?)>480 THEN '…' ELSE '' END)`)
+			.run(id, input.project, input.sessionId, input.entry.id, input.entry.parentId, input.lane, input.entry.type, role(input.entry) ?? null,
+				input.entry.timestamp, timestamp(input.entry.timestamp), Buffer.byteLength(raw), raw, raw, text, text, text);
+		this.prepare("INSERT INTO records_fts(rowid,search_text) VALUES(?,?)").run(inserted.lastInsertRowid, text);
+		return "saved";
 	}
 
-	search(query: ArchiveSearch): ArchivePage {
+	/** Derive exclusively from acknowledged source IDs still present under the same SQLite write lock. */
+	appendCompaction(projectKey: string, sessionId: string, lane: "main" | "jarvis", summaryId: string, parent: string,
+		sources: SnapshotSources, guard: () => void): string | undefined {
+		project(projectKey); string(sessionId, "session ID", 512); string(summaryId, "entry ID", 512);
+		if (sources.ids.length > SNAPSHOT_LIMITS.entries || !Number.isSafeInteger(sources.omittedEntries) || sources.omittedEntries < 0) failure("snapshot bounds");
+		return this.write(() => {
+			guard();
+			const summary = this.prepare("SELECT timestamp,parent_id FROM records WHERE id=? AND project=? AND session_id=? AND type='compaction'")
+				.get(identity(projectKey, sessionId, summaryId), projectKey, sessionId);
+			if (!summary || summary.parent_id !== parent || typeof summary.timestamp !== "string") return undefined;
+			const rows: { id: string; message: unknown }[] = [];
+			let remaining: number = SNAPSHOT_LIMITS.inputBytes, omitted = sources.omittedEntries;
+			// Do not materialize a huge JSON or image merely to decide it exceeds the budget.
+			const source = this.prepare("SELECT raw_json,bytes FROM records WHERE id=? AND project=? AND session_id=? AND type='message' AND bytes BETWEEN 1 AND ? AND length(CAST(raw_json AS BLOB))=bytes");
+			for (const id of sources.ids) {
+				const row = source.get(identity(projectKey, sessionId, id), projectKey, sessionId, Math.min(remaining, SNAPSHOT_LIMITS.entryBytes));
+				if (!row) { omitted++; continue; }
+				remaining -= Number(row.bytes);
+				const entry = JSON.parse(String(row.raw_json)) as ArchiveInput["entry"];
+				if (entry.id !== id || entry.type !== "message") failure("snapshot source identity");
+				rows.push({ id, message: entry.message });
+			}
+			const data = snapshotItems(rows, omitted, id => identity(projectKey, sessionId, id));
+			if (!data.items.length && !data.omittedEntries && !data.omittedItems) return undefined;
+			const id = "__noodle_snapshot__" + identity(projectKey, sessionId, summaryId);
+			const input: ArchiveInput = { project: projectKey, sessionId, lane, entry: {
+				type: SNAPSHOT_TYPE, id, parentId: summaryId, timestamp: summary.timestamp, version: 1, ...data,
+			} };
+			validateInput(input);
+			return this.insert(input, serialize(input.entry)) === "deleted" ? undefined : identity(projectKey, sessionId, id);
+		}, guard);
+	}
+
+	search(query: ArchiveSearch, sourcesOnly = false): ArchivePage {
 		if (!query || typeof query !== "object") failure("query");
 		project(query.project);
 		const scope = query.scope === undefined ? "current" : query.scope;
@@ -650,7 +688,7 @@ export class ArchiveStore {
 		if (query.sessionId !== undefined) string(query.sessionId, "session ID", 512);
 		// A nonblank expression containing only empty phrases is not a request to list records.
 		if (!match && query.query?.trim()) return { records: [], nextOffset: null };
-		const where: string[] = [];
+		const where: string[] = sourcesOnly ? [SOURCE_RECORDS] : [];
 		const args: SQLInputValue[] = [];
 		if (match) { where.push("records_fts MATCH ?"); args.push(match); }
 		if (scope === "current") { where.push("r.project=?"); args.push(query.project); }
@@ -669,11 +707,11 @@ export class ArchiveStore {
 		return { records: rows.slice(0, size).map(summary), nextOffset: rows.length > size ? start + size : null };
 	}
 
-	read(id: string, currentProject: string, all = false, start = 0, size = 12_000, sessionId?: string): ArchiveRead | undefined {
+	read(id: string, currentProject: string, all = false, start = 0, size = 12_000, sessionId?: string, sourcesOnly = false): ArchiveRead | undefined {
 		validId(id); flags(currentProject, all); offset(start); size = limit(size, ARCHIVE_STORE_LIMITS.read);
 		if (!this.existing()) return undefined;
 		const row = this.prepare(`SELECT ${COLUMNS},characters,substr(raw_json,min(?,characters)+1,?) AS content,
-			CAST(substr(raw_json,min(?,characters)+1,?) AS BLOB) AS content_bytes FROM records r WHERE r.id=?${all ? "" : " AND r.project=?"}${sessionId !== undefined ? " AND r.session_id=?" : ""}`)
+			CAST(substr(raw_json,min(?,characters)+1,?) AS BLOB) AS content_bytes FROM records r WHERE r.id=?${sourcesOnly ? ` AND ${SOURCE_RECORDS}` : ""}${all ? "" : " AND r.project=?"}${sessionId !== undefined ? " AND r.session_id=?" : ""}`)
 			.get(start, size, start, size, id, ...(all ? [] : [currentProject]), ...(sessionId !== undefined ? [sessionId] : []));
 		if (!row) return undefined;
 		const record = summary(row);
@@ -697,10 +735,10 @@ export class ArchiveStore {
 			nextOffset: start + size < total ? start + size : null, totalCharacters: total, units: "unicode-codepoints" };
 	}
 
-	session(sessionId: string, currentProject: string, all = false, start = 0, size = 20): ArchivePage {
+	session(sessionId: string, currentProject: string, all = false, start = 0, size = 20, sourcesOnly = false): ArchivePage {
 		string(sessionId, "session ID", 512); flags(currentProject, all); offset(start); size = limit(size, ARCHIVE_STORE_LIMITS.page);
 		if (!this.existing()) return { records: [], nextOffset: null };
-		const rows = this.prepare(`SELECT ${COLUMNS} FROM records r WHERE r.session_id=?${all ? "" : " AND r.project=?"}
+		const rows = this.prepare(`SELECT ${COLUMNS} FROM records r WHERE r.session_id=?${sourcesOnly ? ` AND ${SOURCE_RECORDS}` : ""}${all ? "" : " AND r.project=?"}
 			ORDER BY r.timestamp_ms ASC,r.id ASC LIMIT ? OFFSET ?`).all(sessionId, ...(all ? [] : [currentProject]), size + 1, start);
 		return { records: rows.slice(0, size).map(summary), nextOffset: rows.length > size ? start + size : null };
 	}

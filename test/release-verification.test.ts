@@ -122,7 +122,7 @@ function main(): void {
 		"memory-types", "memory-config", "memory-content", "memory-store", "memory-service", "memory-extension",
 		"memory-editor-types", "memory-editor", "memory-editor-controller",
 		"watchers-types", "watchers-config", "watchers-check", "watchers-service", "watchers-extension", "watchers-render",
-		"archive-types", "archive-config", "archive-store", "archive-service", "archive-extension", "archive-import",
+		"archive-types", "archive-config", "archive-compaction", "archive-store", "archive-service", "archive-extension", "archive-import",
 		"archive-crypto", "archive-keychain", "archive-secret-input", "archive-unlock", "archive-sqlite",
 		"archive-migration", "archive-vault-files", "archive-vault", "legacy-aliases", "storage-layout", "storage-migration",
 	].flatMap((name) => [`dist/${name}.js`, `dist/${name}.d.ts`])]) {

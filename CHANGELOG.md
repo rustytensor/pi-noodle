@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > Historical note: releases before the `pi-jarvis` 1.x line refer to the project's earlier `pi-btw` and `/btw` naming. Those entries are preserved as historical release records and do not describe the current product name or command surface.
 
+## [1.16.0] - 2026-12-01
+
+### Added
+- An active recording archive can now save a bounded snapshot beside a successful Pi compaction, with source references for recent user text, open questions, confirmed edits and sent bridge messages. Locked or paused archives skip it. Main Pi can explicitly authorize one request-local recall with `/noodle-archive recall-next-compaction --confirm-sensitive`, or withdraw it with `recall-next-compaction cancel`. No new default access, summarizer change, historical import or plaintext fallback.
+
 ## [1.15.47] - 2026-12-01
 
 ### Fixed

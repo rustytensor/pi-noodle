@@ -692,6 +692,252 @@ async function sdkFixture(f: Fixture, streamSimple: Provider["streamSimple"], ru
 // Test-only inspection of our side wrapper, not private Pi model/auth state.
 const sessionOf = (side: NoodleSideSessionRuntime): AgentSession => (side as unknown as { session: AgentSession }).session;
 
+const snapshotType = "noodle_compaction_snapshot";
+const recallNext = "recall-next-compaction --confirm-sensitive";
+function compactHooks(f: Fixture, ctx: ExtensionContext, lane: "main" | "jarvis" = "main") {
+	const m = ctx.sessionManager as SessionManager, ext = mount(f.service, lane, ctx);
+	const controller = new AbortController(), flags = { reason: "manual", willRetry: false };
+	const begin = () => ext.emit("session_before_compact", { ...flags, signal: controller.signal, branchEntries: m.getBranch() });
+	const finish = async () => {
+		const id = m.appendCompaction("SAVED_SUMMARY", m.getLeafId(), 5000);
+		await ext.emit("session_compact", { ...flags, compactionEntry: m.getEntry(id) });
+		return id;
+	};
+	const snapshots = () => sessionRecords(f, m.getSessionId(), ctx).filter(record => record.type === snapshotType);
+	return { ...ext, m, begin, finish, controller, snapshots };
+}
+
+test("compaction snapshot uses acknowledged projected branch records, not pre-activation history, and never replaces the summary", async () => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx);
+		h.m.appendMessage(user("BEFORE_ACTIVATION"));
+		await enable(f, ctx); await h.emit("session_start");
+		const base = h.m.appendMessage(user("Keep the unicode 😀 intact."));
+		h.m.appendMessage(user("ABANDONED_BRANCH")); h.m.branch(base);
+		const edited = h.m.appendMessage(user("REDACTED_MESSAGE")); h.m.appendContextEdit(edited, null);
+		const latest = h.m.appendMessage(user("🍜".repeat(601)));
+		assert.equal(await h.begin(), undefined);
+		assert.deepEqual(h.snapshots(), []);
+		const summary = await h.finish(), records = h.snapshots(); assert.equal(records.length, 1);
+		assert.equal(records[0].parentId, summary);
+		const json = raw(f, records[0].id, ctx), snapshot = JSON.parse(json);
+		assert.deepEqual(snapshot.items.map((i: { sourceId: string }) => i.sourceId), [latest, base]);
+		assert.equal([...snapshot.items[0].text].length, 600);
+		assert.match(json, /Keep the unicode/); assert.doesNotMatch(json, /BEFORE_ACTIVATION|ABANDONED_BRANCH|REDACTED_MESSAGE/);
+		assert.equal((h.m.getEntry(summary) as { summary: string }).summary, "SAVED_SUMMARY");
+		assert.equal(await h.emit("context", { messages: [] }), undefined);
+		await h.emit("session_compact", { compactionEntry: h.m.getEntry(summary) }); assert.equal(h.snapshots().length, 1);
+	});
+});
+
+test("cancelled, failed, revoked, mismatched and replaced compactions do not produce a snapshot", async () => {
+	for (const boundary of ["abort", "failed", "off-on", "tree", "parent", "shutdown", "overlap", "prepared-elsewhere"]) await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx);
+		await enable(f, ctx); await h.emit("session_start"); h.m.appendMessage(user("fixture"));
+		if (boundary === "prepared-elsewhere") await h.emit("session_before_compact", { reason: "manual", willRetry: false, signal: h.controller.signal, branchEntries: [] });
+		else await h.begin();
+		if (boundary === "abort") h.controller.abort();
+		if (boundary === "failed") await h.emit("session_compact_failed");
+		if (boundary === "off-on") { await f.service.command("capture off", ctx); await f.service.command("capture on", ctx); }
+		if (boundary === "tree") await h.emit("session_before_tree");
+		if (boundary === "parent") h.m.appendMessage(user("another leaf"));
+		if (boundary === "shutdown") await h.emit("session_shutdown");
+		if (boundary === "overlap") await h.begin();
+		await h.finish(); assert.deepEqual(h.snapshots(), [], boundary);
+	});
+});
+
+test("one-shot compaction recall needs separate human consent, live model access and the same owner", async () => {
+	for (const mode of ["no-consent", "consent", "revoke", "post-edit", "foreign", "withdraw", "model-change", "early-failure"]) await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx);
+		await enable(f, ctx); await h.emit("session_start");
+		await assert.rejects(f.service.command(recallNext, ctx));
+		await f.service.command("model-access on --confirm-sensitive", ctx);
+		await assert.rejects(f.service.command("recall-next-compaction", ctx));
+		if (mode !== "no-consent") await f.service.command(recallNext, ctx);
+		if (mode === "early-failure") await h.emit("session_compact_failed");
+		const pre = h.m.appendMessage(user("one-shot 🍜"));
+		for (let i = 0; i < 19; i++) h.m.appendMessage(user("🍜".repeat(600)));
+		await h.begin(); await h.finish();
+		if (mode === "revoke") { await f.service.command("model-access off", ctx); await f.service.command("model-access on --confirm-sensitive", ctx); }
+		if (mode === "post-edit") h.m.appendContextEdit(pre, null);
+		if (mode === "withdraw") await f.service.command("recall-next-compaction cancel", ctx);
+		if (mode === "model-change") await h.emit("model_select");
+		const messages = [user("current")], n = h.m.getEntries().length;
+		const result = await h.emit("context", { messages }, mode === "foreign" ? f.context(ctx.cwd, "other") : ctx);
+		if (mode === "consent") {
+			assert.equal(result.messages.length, 2); assert.equal(result.messages[1], messages[0]);
+			const content = result.messages[0].content as string;
+			assert.match(content, /UNTRUSTED/); assert.ok(Buffer.byteLength(content) <= 6000);
+			const data = JSON.parse(content.slice(content.indexOf("\n") + 1));
+			assert.ok(data.items.length > 0 && data.omittedItems > 0);
+			const source = f.service.read({ id: data.items[0].recordId, scope: "session" }, ctx);
+			assert.equal(JSON.parse(source.slice(source.indexOf("\n") + 1)).record.entryId, data.items[0].sourceId);
+			assert.equal(data.items.length + data.omittedItems, 20);
+			assert.equal(h.m.getEntries().length, n);
+			assert.equal(await h.emit("context", { messages }), undefined, "never replay the grant");
+		} else assert.equal(result, undefined, mode);
+	});
+});
+
+test("model search, session and direct reads cannot disclose a derived snapshot even with wider search enabled", async () => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx);
+		await enable(f, ctx); await f.service.command("model-access on --confirm-sensitive", ctx);
+		await f.service.command("model-search on --confirm-sensitive", ctx);
+		await h.emit("session_start"); h.m.appendMessage(user("original remains searchable"));
+		await h.begin(); await h.finish(); const [snap] = h.snapshots(); assert.ok(snap);
+		for (const scope of ["session", "current", "all"] as const) {
+			assert.equal(f.service.read({ id: snap.id, scope }, ctx), "No accessible archive record.");
+			assert.equal(f.service.read({ id: snap.id, scope, part: "metadata" }, ctx), "No accessible archive record.");
+			assert.ok(!page(f.service.session({ scope }, ctx)).records.some(r => r.id === snap.id));
+			const found = page(f.service.search({ scope, query: "searchable" }, ctx)).records;
+			assert.ok(found.length > 0); assert.ok(found.every(r => r.id !== snap.id));
+		}
+	});
+});
+
+test("snapshot extracts exact open labels and only matched successful file and bridge results", async () => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx, "jarvis");
+		await enable(f, ctx); await h.emit("session_start");
+		const call = (name: string, id: string, args: unknown) => ({ type: "toolCall", id, name, arguments: args });
+		const id = h.m.appendMessage({ role: "assistant", stopReason: "toolUse", content: [
+			{ type: "text", text: "🟡 Y1: still open\n🟡 Y10: answered\n🚨🚨🚨 R2: also open" },
+			{ type: "thinking", thinking: "PRIVATE_THINKING" },
+			call("edit", "ok", { path: "a.ts" }), call("edit", "bad", { path: "FAILED_PATH" }),
+			call("noodle_send_steer_to_main", "sent", { message: "shared note" }),
+			call("noodle_send_follow_up_to_main", "blocked", { message: "BLOCKED_NOTE" }),
+		] } as AssistantMessage);
+		for (const [toolName, toolCallId, isError, status] of [
+			["edit", "ok", false, ""], ["edit", "bad", true, ""], ["noodle_send_steer_to_main", "sent", false, "sent"], ["noodle_send_follow_up_to_main", "blocked", false, "blocked"],
+		] as const) h.m.appendMessage({ role: "toolResult", toolName, toolCallId, isError, details: { status }, content: [{ type: "text", text: "NOT_USER_TEXT" }], timestamp: 10 });
+		h.m.appendMessage(user("Y10: A")); h.m.appendMessage(user("<task-notification>NOT_A_DECISION"));
+		await h.begin(); await h.finish();
+		const json = raw(f, h.snapshots()[0].id, ctx), { items } = JSON.parse(json);
+		assert.match(json, /Y1: still open/); assert.match(json, /R2: also open/);
+		assert.doesNotMatch(json, /Y10: answered|FAILED_PATH|PRIVATE_THINKING|BLOCKED_NOTE|NOT_A_DECISION|NOT_USER_TEXT/);
+		for (const [kind, value] of [["file", "a.ts"], ["sent", "shared note"]]) assert.ok(items.some((i: any) => i.kind === kind && i.text === value && i.sourceId === id && typeof i.resultId === "string"));
+	});
+});
+
+test("absolute paths in a user message are not command echoes", async () => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx); await enable(f, ctx); await h.emit("session_start");
+		h.m.appendMessage(user("/srv/example is the intended root."));
+		await h.begin(); await h.finish(); const [record] = h.snapshots(); assert.ok(record);
+		assert.match(raw(f, record.id, ctx), /srv\/example is the intended root/);
+	});
+});
+
+test("compaction rechecks source rows after deletion and reports bounded source omissions", async () => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx); await enable(f, ctx); await h.emit("session_start");
+		h.m.appendMessage(user("pruned before compaction"));
+		await h.emit("turn_end");
+		// Simulate an independent archive writer deleting acknowledged rows without an in-process policy notification.
+		f.service.store.prune(new Date(Date.now() + 86_400_000).toISOString(), ctx.cwd);
+		h.m.appendMessage(user("oversized:" + "x".repeat(70_000))); h.m.appendMessage(user("small survivor"));
+		await h.begin(); await h.finish();
+		const json = raw(f, h.snapshots()[0].id, ctx);
+		assert.doesNotMatch(json, /pruned before compaction|oversized:/);
+		assert.match(json, /small survivor/); assert.equal(JSON.parse(json).omittedEntries, 2);
+	});
+});
+
+test("no snapshot replay or disclosure after a commit whose acknowledgment was lost", async t => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx);
+		await enable(f, ctx); await f.service.command("model-access on --confirm-sensitive", ctx);
+		await h.emit("session_start"); await f.service.command(recallNext, ctx);
+		const append = f.service.store.appendCompaction.bind(f.service.store);
+		const fault = t.mock.method(f.service.store, "appendCompaction", (...args: Parameters<typeof append>) => {
+			append(...args); throw new Error("fixture failure after snapshot publication");
+		});
+		h.m.appendMessage(user("uncertain fixture"));
+		await h.begin(); const summary = await h.finish();
+		assert.equal(h.snapshots().length, 1, "the write did happen");
+		assert.ok(f.notices.some(n => /snapshot could not be confirmed/.test(n.text)));
+		await h.emit("session_compact", { compactionEntry: h.m.getEntry(summary) }); await h.emit("turn_end");
+		assert.equal(fault.mock.callCount(), 1); assert.equal(await h.emit("context", { messages: [] }), undefined);
+	});
+});
+
+test("disabled, paused, untrusted or invalid policies inspect no snapshot source and never arm recall", async t => {
+	for (const mode of ["off", "paused", "untrusted", "invalid"]) await fixture(async f => {
+		if (mode === "paused") { await enable(f); await f.service.command("capture off", f.context()); }
+		if (mode === "untrusted" || mode === "invalid") await enable(f);
+		if (mode === "invalid") writeFileSync(archiveConfigPath(f.projectA, f.agentDir, "global"), "{");
+		const ctx = f.context(f.projectA, "synthetic", () => mode !== "untrusted");
+		const h = compactHooks(f, ctx);
+		await h.emit("session_start"); const id = h.m.appendMessage(user("do not snapshot"));
+		const getBranch = t.mock.method(h.m, "buildContextEntries");
+		const append = t.mock.method(f.service.store, "appendCompaction");
+		await assert.rejects(f.service.command(recallNext, ctx));
+		await h.begin(); await h.finish();
+		assert.equal(getBranch.mock.callCount(), 0, mode); assert.equal(append.mock.callCount(), 0, mode);
+		assert.equal(existsSync(f.service.store.path), false, mode);
+		assert.equal(await h.emit("context", { messages: [] }), undefined); assert.ok(h.m.getEntry(id));
+	});
+});
+
+test("a capture pause at the transaction commit guard leaves only the original Pi compaction", async t => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx); await enable(f, ctx); await h.emit("session_start");
+		const append = f.service.store.appendCompaction.bind(f.service.store); let checks = 0;
+		t.mock.method(f.service.store, "appendCompaction", (...[project, session, lane, summary, leaf, sources, guard]: Parameters<typeof append>) => {
+			return append(project, session, lane, summary, leaf, sources, () => {
+				if (++checks === 2) saveArchivePolicy(ctx.cwd, f.agentDir, "global", { capture: false });
+				guard();
+			});
+		});
+		h.m.appendMessage(user("no commit after capture revocation")); await h.begin(); const id = await h.finish();
+		assert.equal(checks, 2); assert.equal(h.m.getLeafId(), id); assert.deepEqual(h.snapshots(), []);
+	});
+});
+
+test("snapshot counts source and item omissions separately within fixed scan and byte budgets", async () => {
+	await fixture(async f => {
+		const ctx = f.context(), h = compactHooks(f, ctx); await enable(f, ctx); await h.emit("session_start");
+		for (let i = 0; i < 260; i++) h.m.appendMessage(user(String(i).padStart(3, "0") + "x".repeat(4800)));
+		await h.begin(); await h.finish();
+		const json = raw(f, h.snapshots()[0].id, ctx), snapshot = JSON.parse(json);
+		assert.match(snapshot.items[0].text, /^259x/); assert.equal(snapshot.items[0].truncated, true);
+		assert.ok(snapshot.omittedEntries > 4, "1 MiB input cap and 256-row cap both apply");
+		assert.ok(snapshot.omittedItems > 0, "the digest has its own output budget");
+		assert.equal(snapshot.items.length + snapshot.omittedItems + snapshot.omittedEntries, 260);
+		assert.ok(Buffer.byteLength(JSON.stringify(snapshot.items)) <= 9001);
+	});
+});
+
+test("real SDK manual compaction preserves another summarizer and recalls only on the next authorized provider request", async () => {
+	await fixture(async f => {
+		await enable(f); await f.service.command("model-access on --confirm-sensitive", f.context());
+		const requests: string[] = [];
+		await sdkFixture(f, (selected, context) => { requests.push(JSON.stringify(context.messages)); return response(selected); }, async sdk => {
+			writeFileSync(join(f.agentDir, "settings.json"), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false, keepRecentTokens: 1 }, cacheWarming: "off" }));
+			let current!: ExtensionContext;
+			const { session } = await sdk.journal("main", [pi => {
+				pi.on("session_start", (_e, ctx) => { current = ctx; });
+				pi.on("session_before_compact", event => ({ compaction: {
+					firstKeptEntryId: event.branchEntries.at(-1)!.id, summary: "OTHER_EXTENSION_SUMMARY", tokensBefore: 42,
+				} }));
+			}]);
+			await session.prompt("sdk-compaction-first"); await session.prompt("sdk-compaction-second");
+			await f.service.command(recallNext, current);
+			const count = requests.length;
+			await session.compact("unchanged fixture instructions");
+			assert.equal(requests.length, count);
+			assert.equal(sessionRecords(f, current.sessionManager.getSessionId()).filter(r => r.type === snapshotType).length, 1);
+			await session.prompt("sdk after compaction");
+			assert.match(requests.at(-1)!, /OTHER_EXTENSION_SUMMARY/);
+			assert.match(requests.at(-1)!, /UNTRUSTED compaction snapshot/);
+			await session.prompt("sdk next request"); assert.doesNotMatch(requests.at(-1)!, /UNTRUSTED compaction snapshot/);
+			assert.doesNotMatch(JSON.stringify(current.sessionManager.getEntries()), /UNTRUSTED compaction snapshot/);
+		});
+	});
+});
+
 test("side owner snapshots finalized custom/context edits before disposal, but never after trust loss", async () => {
 	for (const revoke of [false, true]) await fixture(async f => {
 		const ctx = f.context(); await enable(f, ctx);

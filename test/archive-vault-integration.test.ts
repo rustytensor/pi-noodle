@@ -188,6 +188,28 @@ async function preview(f: Fixture, ctx: ExtensionContext): Promise<string> {
 	assert.equal(result.kind, "archive-import-preview"); assert.equal(result.candidates, 1); return result.previewId;
 }
 
+test("compaction snapshots stay in the encrypted generation and locked attempts are never backfilled", async t => {
+	if (!nativeAvailable(t)) return;
+	const f = fixture(t), ctx = f.context(), m = ctx.sessionManager as SessionManager;
+	await enable(f, ctx); await encrypt(f, ctx);
+	const ext = mount(f, "main", ctx); await ext.emit("session_start");
+	const compact = async (text: string) => {
+		const id = append(ctx, text), flags = { reason: "manual", willRetry: false };
+		await ext.emit("session_before_compact", { ...flags, signal: new AbortController().signal, branchEntries: m.getBranch() });
+		const summary = m.appendCompaction("summary fixture", id, 5000);
+		await ext.emit("session_compact", { ...flags, compactionEntry: m.getEntry(summary) });
+	};
+	await compact("encrypted snapshot canary");
+	await f.service.command("lock", ctx); await compact("locked snapshot canary");
+	await f.service.command("unlock session", ctx); await ext.emit("turn_end");
+	const p = page(f.service.session({ scope: "session", limit: 50 }, ctx, false));
+	const records = p.records.filter(r => r.type === "noodle_compaction_snapshot");
+	assert.equal(records.length, 1);
+	assert.match(raw(f.service, records[0].id, ctx), /encrypted snapshot canary/);
+	assert.ok(!JSON.stringify(p).includes("locked snapshot canary"));
+	assert.equal(existsSync(f.service.store.path), false);
+});
+
 // Run this in a fresh process so a previously exercised native database cannot
 // mask a constructor/start/status credential or cipher-backend load regression.
 test("default production OFF constructors/start/status are inert with no native credentials or database", t => {

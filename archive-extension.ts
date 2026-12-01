@@ -1,3 +1,4 @@
+import { snapshotSources, type SnapshotSources } from "./archive-compaction.js";
 import { Type } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { ArchivePolicy } from "./archive-types.js";
@@ -11,7 +12,11 @@ export interface ArchiveExtensionService {
 	readonly epoch: number;
 	policy(ctx: ExtensionContext): ArchivePolicy;
 	onChange(listener: () => void): () => void;
-	capture(entry: unknown, lane: "main" | "jarvis", ctx: ExtensionContext): void;
+	capture(entry: unknown, lane: "main" | "jarvis", ctx: ExtensionContext): boolean | void;
+	saveCompaction?(sources: SnapshotSources, summary: string, leaf: string, lane: "main" | "jarvis", ctx: ExtensionContext, ownerValid: () => boolean): string | undefined;
+	takeCompactionGrant?(manager: ExtensionContext["sessionManager"], cwd: string): AbortSignal | undefined;
+	cancelCompactionGrant?(manager: ExtensionContext["sessionManager"]): void;
+	readCompaction?(id: string, summary: string, ctx: ExtensionContext): string | undefined;
 	search(params: PageParameters & { query: string; sessionId?: string }, ctx: ExtensionContext, model?: boolean): string;
 	read(params: PageParameters & { id: string; part?: "entry" | "metadata" }, ctx: ExtensionContext, model?: boolean): string;
 	session(params: PageParameters & { sessionId?: string }, ctx: ExtensionContext, model?: boolean): string;
@@ -31,7 +36,7 @@ const OFF: ArchivePolicy = { enabled: false, capture: false, modelAccess: false,
 const owned = (name: string): boolean => ARCHIVE_TOOL_NAMES.some((tool) => tool === name);
 const permissionError = () => new Error("Session archive access expired, is disabled, untrusted, or was cancelled. A fresh tool definition is required.");
 
-/** Mount separately in main and Noodle. No streams, history import, or recall. */
+/** Mount separately in main and Noodle. Observe finalized entries only; recall needs a one-shot main grant. */
 export function createArchiveExtensionFactory(
 	service: ArchiveExtensionService, lane: "main" | "jarvis", options: ArchiveExtensionOptions = {},
 ): ExtensionFactory {
@@ -48,7 +53,11 @@ export function createArchiveExtensionFactory(
 		let currentPolicy: ArchivePolicy = OFF;
 		let observedEpoch = service.epoch;
 		let signature = "";
-		let knownIds = new Set<string>();
+		// One bit per observed ID: true only after an acknowledged archive write.
+		let knownIds = new Map<string, boolean>();
+		type Attempt = { sources: SnapshotSources; leaf: string; epoch: number; generation: number; permission: number; signal: AbortSignal; reason: string; retry: boolean; recall?: AbortSignal };
+		let attempt: Attempt | undefined, overlapping = 0;
+		let delivery: { grant: AbortSignal; record: string; summary: string; epoch: number; generation: number; permission: number } | undefined;
 		let baselineReady = false;
 		let refreshing = false;
 		let snapshotting = false;
@@ -73,7 +82,11 @@ export function createArchiveExtensionFactory(
 		};
 		const warnSnapshot = (ctx: ExtensionContext) => warn(ctx, "snapshot",
 			"Session archive could not observe some finalized entries safely. They will not be backfilled; Pi history is unchanged.");
-		const resetBaseline = () => { knownIds.clear(); baselineReady = false; };
+		const resetCompaction = () => {
+			attempt = undefined; delivery = undefined;
+			if (manager) service.cancelCompactionGrant?.(manager);
+		};
+		const resetBaseline = () => { resetCompaction(); knownIds.clear(); baselineReady = false; };
 		const modelAllowed = (policy: ArchivePolicy) => live() && policy.enabled && policy.modelAccess;
 		const selectTools = (policy: ArchivePolicy): boolean => {
 			const before = pi.getActiveTools();
@@ -181,10 +194,10 @@ export function createArchiveExtensionFactory(
 			const epoch = service.epoch;
 			try {
 				const entries = ctx.sessionManager.getEntries();
-				const ids = new Set<string>();
+				const ids = new Map<string, boolean>();
 				for (const entry of entries) {
 					const id = entryId(entry);
-					if (id) ids.add(id); else warnSnapshot(ctx);
+					if (id) ids.set(id, false); else warnSnapshot(ctx);
 				}
 				if (!live() || epoch !== service.epoch || !trusted(ctx)) return;
 				knownIds = ids;
@@ -199,6 +212,7 @@ export function createArchiveExtensionFactory(
 				const nextId = ctx.sessionManager.getSessionId();
 				if (sessionId !== nextId || cwd !== ctx.cwd || manager !== ctx.sessionManager) {
 					sessionGeneration++;
+					resetCompaction(); overlapping = 0;
 					sessionId = nextId;
 					cwd = ctx.cwd;
 					manager = ctx.sessionManager;
@@ -252,8 +266,11 @@ export function createArchiveExtensionFactory(
 					const now = refresh(ctx);
 					if (!now.enabled || !now.capture || !baselineReady || epoch !== service.epoch || generation !== sessionGeneration || permission !== permissionGeneration) break;
 					// Failed entries are not silently retried at the next boundary.
-					knownIds.add(id);
-					try { service.capture(entry, lane, context(ctx)); }
+					knownIds.set(id, false);
+					try {
+						const confirmed = service.capture(entry, lane, context(ctx));
+						if (confirmed === true && epoch === service.epoch && generation === sessionGeneration && permission === permissionGeneration) knownIds.set(id, true);
+					}
 					catch { warn(ctx, "capture", "Session archive could not save some finalized entries. They were not retried; Pi history is unchanged."); }
 				}
 			} catch { resetBaseline(); warnSnapshot(ctx); }
@@ -296,6 +313,7 @@ export function createArchiveExtensionFactory(
 			refresh(ctx);
 		});
 		const transition = (ctx: ExtensionContext) => {
+			resetCompaction();
 			observe(ctx);
 			if (!live()) return;
 			sessionGeneration++;
@@ -307,10 +325,61 @@ export function createArchiveExtensionFactory(
 		pi.on("session_before_fork", (_event, ctx) => { transition(ctx); });
 		pi.on("session_before_tree", (_event, ctx) => { transition(ctx); });
 		pi.on("session_tree", (_event, ctx) => { transition(ctx); });
-		pi.on("session_before_compact", (_event, ctx) => { observe(ctx); });
-		pi.on("session_compact", (_event, ctx) => { observe(ctx); });
+		const ownerMatches = (ctx: ExtensionContext) => live() && !ctx.signal?.aborted && manager === ctx.sessionManager && cwd === ctx.cwd && sessionId === manager.getSessionId();
+		pi.on("session_before_compact", (event, ctx) => {
+			observe(ctx); delivery = undefined;
+			if (!service.saveCompaction) return;
+			try {
+				const grant = lane === "main" ? service.takeCompactionGrant?.(ctx.sessionManager, ctx.cwd) : undefined;
+				if (attempt || overlapping) { overlapping = overlapping ? overlapping + 1 : 2; attempt = undefined; return; }
+				if (!ownerMatches(ctx) || !currentPolicy.enabled || !currentPolicy.capture || !baselineReady || !event.signal || event.signal.aborted) return;
+				const leaf = ctx.sessionManager.getLeafId();
+				if (!leaf || event.branchEntries?.at(-1)?.id !== leaf) return;
+				const epoch = service.epoch, generation = sessionGeneration, permission = permissionGeneration;
+				const sources = snapshotSources(ctx.sessionManager, knownIds);
+				if (sources.ids.length && epoch === service.epoch && generation === sessionGeneration && permission === permissionGeneration && leaf === ctx.sessionManager.getLeafId()) {
+					attempt = { sources, leaf, epoch, generation, permission, signal: event.signal, reason: event.reason, retry: event.willRetry, recall: currentPolicy.modelAccess ? grant : undefined };
+				}
+			} catch { warnSnapshot(ctx); }
+		});
+		pi.on("session_compact_failed", () => { resetCompaction(); if (overlapping) overlapping--; });
+		pi.on("session_compact", (event, ctx) => {
+			const a = attempt; attempt = undefined;
+			observe(ctx);
+			if (overlapping) { overlapping--; return; }
+			if (!a || !service.saveCompaction) { resetCompaction(); return; }
+			try {
+				const id = event.compactionEntry?.id;
+				const valid = () => ownerMatches(ctx) && !a.signal.aborted && a.epoch === service.epoch && a.generation === sessionGeneration &&
+					a.permission === permissionGeneration && currentPolicy.enabled && currentPolicy.capture && ctx.sessionManager.getLeafId() === id;
+				if (!valid() || !knownIds.get(id) || a.reason !== event.reason || a.retry !== event.willRetry) return;
+				const saved = ctx.sessionManager.getLeafEntry();
+				if (saved?.type !== "compaction" || saved.id !== id || saved.parentId !== a.leaf) return;
+				const record = service.saveCompaction(a.sources, id, a.leaf, lane, context(ctx), valid);
+				if (record && a.recall && !a.recall.aborted && valid() && currentPolicy.modelAccess) {
+					delivery = { grant: a.recall, record, summary: id, epoch: a.epoch, generation: a.generation, permission: a.permission };
+				}
+			} catch { warn(ctx, "compaction", "Archive compaction snapshot could not be confirmed. It was not retried; Pi's summary is unchanged."); }
+		});
+		if (lane === "main" && service.readCompaction) pi.on("context", (event, ctx) => {
+			const d = delivery; delivery = undefined;
+			if (!d) return;
+			try {
+				const valid = () => !d.grant.aborted && ownerMatches(ctx) && d.epoch === service.epoch && d.generation === sessionGeneration && d.permission === permissionGeneration;
+				if (!valid() || !modelAllowed(refresh(ctx)) || !valid()) return;
+				const leaf = ctx.sessionManager.getLeafId();
+				const branch = ctx.sessionManager.getBranch(), i = branch.findIndex(e => e.id === d.summary && e.type === "compaction");
+				if (i < 0 || branch.some((e, n) => n > i && (e.type === "compaction" || e.type === "context_edit"))) return;
+				const content = service.readCompaction!(d.record, d.summary, context(ctx));
+				if (content && valid() && ctx.sessionManager.getLeafId() === leaf) return { messages: [{ role: "custom" as const, customType: "noodle-compaction-recall", display: false, content, timestamp: Date.now() }, ...event.messages] };
+			} catch { warn(ctx, "compaction-recall", "One-time compaction recall was skipped. No automatic retry."); }
+		});
 		pi.on("session_info_changed", (_event, ctx) => { observe(ctx); });
-		pi.on("model_select", (_event, ctx) => { observe(ctx); });
+		pi.on("model_select", (_event, ctx) => {
+			if (manager) service.cancelCompactionGrant?.(manager);
+			delivery = undefined;
+			observe(ctx);
+		});
 		pi.on("thinking_level_select", (_event, ctx) => { observe(ctx); });
 		pi.on("turn_end", (_event, ctx) => { observe(ctx); });
 		pi.on("agent_settled", (_event, ctx) => { observe(ctx); });

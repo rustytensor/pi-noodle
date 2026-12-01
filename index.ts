@@ -1553,6 +1553,7 @@ function parseArchiveCommand(message: string): string | undefined {
 async function dispatchArchiveCommand(state: MainState, args: string, ctx: ExtensionContext, overlay: boolean): Promise<void> {
 	const generation = state.bootGeneration;
 	try {
+		if (overlay && /^recall-next-compaction(?:\\s|$)/.test(args.trim())) throw new Error("Arm compaction recall in main Pi, not the Noodle overlay.");
 		const text = await state.archive.command(args, ctx);
 		// Never deliver an old import completion into a replaced main/side thread.
 		if (generation !== state.bootGeneration) return;

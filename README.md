@@ -18,7 +18,7 @@ pi-noodle: your Pi agent's inner voice and memory.
 pi install npm:pi-noodle
 ```
 
-<p><strong>Current version:</strong> 1.15.47</p>
+<p><strong>Current version:</strong> 1.16.0</p>
 
 [Editable SVG logo](docs/assets/noodle-logo-editable.svg) · [Releases](https://github.com/rustytensor/pi-noodle/releases) · [Issues](https://github.com/rustytensor/pi-noodle/issues)
 
@@ -42,6 +42,7 @@ pi install npm:pi-noodle
 - **Remember useful facts:** project notes for local decisions; global notes for preferences you deliberately want across projects.
 - **Find them again:** bounded automatic recall and local keyword search, without embeddings or background model jobs.
 - **Stay in control:** inspect provenance, edit curated notes, review deletion, or pause saving and recall separately.
+- **Keep decisions through compaction:** when the [archive is recording](docs/user-guide.md#compaction-snapshots), a successful compaction can save recent user messages, open labels and confirmed edits alongside Pi’s summary. It sends nothing extra to the model unless you explicitly ask.
 - **Go beyond notes:** the separate, opt-in archive can search recorded conversations and tool output, or explicitly import older Pi sessions.
 
 Try a synthetic project note:
